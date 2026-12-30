@@ -1,13 +1,13 @@
 "use client";
 
 // src/FeedbackWidget.jsx
-import React6, { useCallback as useCallback4, useEffect as useEffect7, useRef as useRef6, useState as useState5 } from "react";
+import React6, { useCallback as useCallback4, useEffect as useEffect7, useRef as useRef5, useState as useState5 } from "react";
 import { createPortal } from "react-dom";
 import { Tooltip as Tooltip3 } from "antd";
 import { MessageOutlined } from "@ant-design/icons";
 
 // src/FeedbackModal.jsx
-import React5, { useCallback as useCallback3, useEffect as useEffect6, useMemo as useMemo2, useRef as useRef5, useState as useState4 } from "react";
+import React5, { useCallback as useCallback3, useEffect as useEffect6, useMemo as useMemo2, useRef as useRef4, useState as useState4 } from "react";
 import { Modal, Input as Input2, Button as Button4, Tabs, Typography as Typography3, Space as Space2, Tooltip as Tooltip2, message as message2, Collapse, Popover, Upload, Alert as Alert2 } from "antd";
 import {
   BugOutlined,
@@ -15,7 +15,7 @@ import {
   QuestionCircleOutlined,
   CameraOutlined,
   EditOutlined,
-  ReloadOutlined,
+  ReloadOutlined as ReloadOutlined2,
   DeleteOutlined as DeleteOutlined3,
   PaperClipOutlined,
   VideoCameraOutlined,
@@ -581,9 +581,9 @@ function Annotator({ src, onDone, onCancel, doneLabel = "Use this screenshot", s
 }
 
 // src/VoicePanel.jsx
-import React3, { useEffect as useEffect4, useRef as useRef3 } from "react";
+import React3, { useEffect as useEffect4 } from "react";
 import { Button as Button2, Typography, Alert } from "antd";
-import { AudioOutlined, StopOutlined, DeleteOutlined as DeleteOutlined2, LoadingOutlined } from "@ant-design/icons";
+import { AudioOutlined, StopOutlined, DeleteOutlined as DeleteOutlined2, LoadingOutlined, ReloadOutlined, DownloadOutlined } from "@ant-design/icons";
 
 // src/recorders.js
 import { useCallback as useCallback2, useEffect as useEffect2, useRef as useRef2, useState as useState2 } from "react";
@@ -615,7 +615,6 @@ function useMediaRecorder({ kind = "audio", maxMs = 5 * 60 * 1e3, captions = fal
   const [level, setLevel] = useState2(0);
   const recorderRef = useRef2(null);
   const streamRef = useRef2(null);
-  const chunksRef = useRef2([]);
   const startedAtRef = useRef2(0);
   const timerRef = useRef2(null);
   const speechRef = useRef2(null);
@@ -643,20 +642,36 @@ function useMediaRecorder({ kind = "audio", maxMs = 5 * 60 * 1e3, captions = fal
     }
     recorderRef.current = null;
   }, []);
-  useEffect2(() => cleanup, [cleanup]);
+  const statusRef = useRef2("idle");
+  const go = useCallback2((s) => {
+    statusRef.current = s;
+    setStatus(s);
+  }, []);
+  const runRef = useRef2(0);
+  const cancel = useCallback2(() => {
+    runRef.current += 1;
+    cleanup();
+    go("idle");
+  }, [cleanup, go]);
+  useEffect2(() => cancel, [cancel]);
   const stop2 = useCallback2(() => {
     const rec = recorderRef.current;
     if (!rec || rec.state === "inactive") return;
-    setStatus("processing");
+    go("processing");
     rec.stop();
-  }, []);
+  }, [go]);
   const start = useCallback2(async () => {
+    if (statusRef.current !== "idle") return;
+    runRef.current += 1;
+    const run = runRef.current;
+    const gone = () => run !== runRef.current;
+    const chunks = [];
+    let failed = null;
     setError(null);
     setResult(null);
     setLiveCaption("");
     finalCaptionRef.current = "";
-    chunksRef.current = [];
-    setStatus("requesting");
+    go("requesting");
     try {
       let stream;
       if (kind === "screen") {
@@ -670,6 +685,10 @@ function useMediaRecorder({ kind = "audio", maxMs = 5 * 60 * 1e3, captions = fal
       } else {
         stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
       }
+      if (gone()) {
+        stream.getTracks().forEach((t) => t.stop());
+        return;
+      }
       streamRef.current = stream;
       const mimeType = pickMime(kind === "screen" ? VIDEO_MIMES : AUDIO_MIMES) || void 0;
       const rec = new MediaRecorder(stream, {
@@ -678,32 +697,35 @@ function useMediaRecorder({ kind = "audio", maxMs = 5 * 60 * 1e3, captions = fal
       });
       recorderRef.current = rec;
       rec.ondataavailable = (e) => {
-        if (e.data && e.data.size) chunksRef.current.push(e.data);
+        if (e.data && e.data.size) chunks.push(e.data);
       };
       rec.onstop = () => {
+        if (gone()) return;
         const durationMs = Date.now() - startedAtRef.current;
         const type = rec.mimeType || mimeType || (kind === "screen" ? "video/webm" : "audio/webm");
-        const blob = new Blob(chunksRef.current, { type });
+        const blob = new Blob(chunks, { type });
         cleanup();
-        setStatus("idle");
+        go("idle");
         if (!blob.size) {
-          setError("The recording came out empty. Try again.");
+          setError(failed ? `The recording failed: ${failed}` : "The recording came out empty. Try again.");
           return;
         }
+        if (failed) setError(`The recording stopped early: ${failed} What was recorded is kept.`);
         setResult({ blob, mimeType: type, durationMs, captions: finalCaptionRef.current.trim() || null });
       };
       rec.onerror = (e) => {
         var _a;
-        setError(((_a = e.error) == null ? void 0 : _a.message) || "Recording failed.");
-        cleanup();
-        setStatus("idle");
+        if (gone()) return;
+        failed = `${(((_a = e.error) == null ? void 0 : _a.message) || "the recorder failed").replace(/\.?\s*$/, "")}.`;
+        go("processing");
+        if (rec.state !== "inactive") rec.stop();
       };
       stream.getVideoTracks().forEach((t) => {
         t.onended = () => stop2();
       });
       startedAtRef.current = Date.now();
       rec.start(1e3);
-      setStatus("recording");
+      go("recording");
       setElapsedMs(0);
       timerRef.current = setInterval(() => {
         const ms = Date.now() - startedAtRef.current;
@@ -767,19 +789,19 @@ function useMediaRecorder({ kind = "audio", maxMs = 5 * 60 * 1e3, captions = fal
         }
       }
     } catch (err) {
-      cleanup();
-      setStatus("idle");
+      if (gone()) return;
+      cancel();
       const denied = (err == null ? void 0 : err.name) === "NotAllowedError" || (err == null ? void 0 : err.name) === "SecurityError";
       setError(denied ? kind === "screen" ? "Screen recording was cancelled." : "Microphone access was denied. Allow it in the browser and try again." : (err == null ? void 0 : err.message) || "Could not start recording.");
     }
-  }, [kind, maxMs, captions, cleanup, stop2]);
-  const reset = useCallback2(() => {
+  }, [kind, maxMs, captions, cleanup, cancel, go, stop2]);
+  const reset = useCallback2((keep = null) => {
     setResult(null);
-    setError(null);
+    setError(keep);
     setElapsedMs(0);
     setLiveCaption("");
   }, []);
-  return { status, start, stop: stop2, reset, elapsedMs, error, result, liveCaption, level };
+  return { status, start, stop: stop2, cancel, reset, elapsedMs, error, result, liveCaption, level };
 }
 function formatMs(ms) {
   const s = Math.floor(ms / 1e3);
@@ -928,471 +950,7 @@ function useReportConfig() {
   if (!(config == null ? void 0 : config.transport)) {
     throw new Error("@bicbioeng/report-widget: wrap the app in <ReportProvider config={{ transport }}> (or pass config to <FeedbackWidget>).");
   }
-  return { buildSha: "dev", appName: "KIDS", getImpersonation: null, ...config };
-}
-
-// src/VoicePanel.jsx
-import { Fragment, jsx as jsx3, jsxs as jsxs2 } from "react/jsx-runtime";
-var { Text } = Typography;
-var NEEDS_TEXT = " Write a few words above so you can send it.";
-function VoicePanel({ open = true, value, onChange, session, transcriptionAvailable }) {
-  const { transport } = useReportConfig();
-  const rec = useMediaRecorder({ kind: "audio", captions: true, maxMs: 5 * 60 * 1e3 });
-  const { transcribing, note } = session.status;
-  const setNote = (n) => session.setStatus((s) => ({ ...s, note: n }));
-  const recordingId = useRef3(null);
-  const start = () => {
-    recordingId.current = session.next();
-    session.setStatus({ transcribing: null, note: null });
-    rec.start();
-  };
-  const remove = () => {
-    session.next();
-    session.setStatus({ transcribing: null, note: null });
-    onChange(null);
-  };
-  useEffect4(() => {
-    if (open) return;
-    if (rec.status === "recording") rec.stop();
-    else if (rec.status === "idle") rec.reset();
-  }, [open, rec.status]);
-  useEffect4(() => {
-    if (!rec.result) return;
-    const id = recordingId.current;
-    if (!open || id === null || !session.isCurrent(id)) {
-      rec.reset();
-      return;
-    }
-    const { blob, mimeType, durationMs, captions } = rec.result;
-    const filename = `voice-note.${extensionFor(mimeType)}`;
-    const added2 = Boolean(captions) && session.addTranscript(id, captions);
-    onChange({ blob, mimeType, durationMs, filename, transcript: added2 ? captions : "", transcriptSource: added2 ? "browser" : null });
-    rec.reset();
-    (async () => {
-      session.setStatus({ transcribing: id, note: null });
-      try {
-        const out = await transport.transcribeAudio(blob, { filename });
-        if (!session.isCurrent(id)) return;
-        if (out.unavailable) {
-          setNote(captions ? "Transcribed by your browser. An admin can add a transcription key under AI Settings for higher accuracy." : `No transcription is configured on the server and this browser has no speech recognition \u2014 the recording is attached as audio.${NEEDS_TEXT}`);
-        } else if (out.text) {
-          if (session.addTranscript(id, out.text)) onChange((prev) => ({ ...prev || {}, transcript: out.text, transcriptSource: out.provider }));
-          setNote(null);
-        }
-      } catch (e) {
-        if (!session.isCurrent(id)) return;
-        setNote(captions ? `Kept your browser's captions \u2014 ${e.message}. The recording is attached either way.` : `Transcription failed: ${e.message}. The recording is still attached to the report.${NEEDS_TEXT}`);
-      } finally {
-        session.setStatus((s) => s.transcribing === id ? { ...s, transcribing: null } : s);
-      }
-    })();
-  }, [rec.result]);
-  if (!supportsRecording()) {
-    return /* @__PURE__ */ jsx3(Text, { type: "secondary", style: { fontSize: 12.5 }, children: "Voice notes need a browser with microphone recording." });
-  }
-  const recording = rec.status === "recording";
-  const added = Boolean(value == null ? void 0 : value.transcript) && !recording;
-  return /* @__PURE__ */ jsxs2("div", { style: { display: "grid", gap: 8 }, children: [
-    /* @__PURE__ */ jsxs2("div", { className: "kf-voice", children: [
-      recording ? /* @__PURE__ */ jsxs2(Button2, { danger: true, icon: /* @__PURE__ */ jsx3(StopOutlined, {}), onClick: rec.stop, children: [
-        "Stop ",
-        formatMs(rec.elapsedMs)
-      ] }) : (
-        // Not disabled while transcribing: disabling the focused button drops focus to <body>.
-        // Recording again is safe — the session drops the older transcript.
-        /* @__PURE__ */ jsx3(Button2, { icon: /* @__PURE__ */ jsx3(AudioOutlined, {}), loading: rec.status === "requesting", onClick: start, children: value ? "Record again" : "Describe it by voice" })
-      ),
-      recording && /* @__PURE__ */ jsx3("div", { className: "kf-level", children: /* @__PURE__ */ jsx3("i", { style: { width: `${Math.round(rec.level * 100)}%` } }) }),
-      !recording && value && /* @__PURE__ */ jsxs2(Fragment, { children: [
-        /* @__PURE__ */ jsxs2(Text, { type: "secondary", style: { fontSize: 12 }, children: [
-          value.filename,
-          " \xB7 ",
-          formatMs(value.durationMs || 0)
-        ] }),
-        /* @__PURE__ */ jsx3(Button2, { size: "small", type: "text", icon: /* @__PURE__ */ jsx3(DeleteOutlined2, {}), onClick: remove, "aria-label": "Remove voice note" })
-      ] }),
-      transcribing && /* @__PURE__ */ jsxs2(Text, { type: "secondary", style: { fontSize: 12 }, children: [
-        /* @__PURE__ */ jsx3(LoadingOutlined, {}),
-        " Transcribing\u2026"
-      ] })
-    ] }),
-    recording && /* @__PURE__ */ jsx3("div", { className: "kf-caption", children: rec.liveCaption || (supportsSpeech() ? "Listening\u2026" : "Recording (live captions are not available in this browser).") }),
-    !recording && !value && /* @__PURE__ */ jsx3(Text, { type: "secondary", style: { fontSize: 12 }, children: transcriptionAvailable ? "Say what happened \u2014 it is written into the description above and the recording is attached." : supportsSpeech() ? "Say what happened \u2014 your browser writes it into the description above and the recording is attached." : "Say what happened \u2014 the recording is attached to the report." }),
-    rec.error && /* @__PURE__ */ jsx3(Alert, { type: "warning", showIcon: true, message: rec.error, style: { borderRadius: 8 } }),
-    note && /* @__PURE__ */ jsx3(Alert, { type: "info", showIcon: true, message: note, style: { borderRadius: 8 } }),
-    /* @__PURE__ */ jsx3("div", { "aria-live": "polite", style: added ? void 0 : { marginTop: -8 }, children: added && /* @__PURE__ */ jsxs2(Text, { type: "secondary", style: { fontSize: 12 }, children: [
-      "Added to the description above (",
-      value.transcriptSource === "browser" ? "browser captions" : `transcribed by ${value.transcriptSource || "the server"}`,
-      ")."
-    ] }) })
-  ] });
-}
-
-// src/MyReports.jsx
-import React4, { useEffect as useEffect5, useRef as useRef4, useState as useState3 } from "react";
-import { Empty, Skeleton, Typography as Typography2, Button as Button3, Select } from "antd";
-
-// src/reportFilters.js
-var STATE_LABELS = { new: "New", acknowledged: "Acknowledged", in_progress: "In progress", testing: "Testing", done: "Done", dismissed: "Dismissed" };
-var KIND_LABELS = { bug: "Bug", idea: "Idea", question: "Question", "report-tool": "Report tool" };
-var UNASSIGNED = "unassigned";
-var NO_PROJECT = "no-project";
-var NO_FILTERS = { status: void 0, project: void 0, assignee: void 0, kind: void 0 };
-function readAssignee(v) {
-  var _a;
-  if (!v) return null;
-  if (typeof v === "string") return { id: null, name: v };
-  if (typeof v !== "object") return null;
-  const name = v.name || v.displayName || v.email;
-  return name ? { id: (_a = v.id) != null ? _a : null, name: String(name) } : null;
-}
-function assigneeOf(report) {
-  var _a;
-  return readAssignee(report == null ? void 0 : report.assignee) || readAssignee((_a = report == null ? void 0 : report.ticket) == null ? void 0 : _a.assignee);
-}
-function assigneeLabel(report) {
-  var _a;
-  return ((_a = assigneeOf(report)) == null ? void 0 : _a.name) || "Unassigned";
-}
-function assigneeMemberId(assignee, members) {
-  var _a;
-  if (!assignee) return null;
-  const list = members || [];
-  if (assignee.id != null && assignee.id !== "") return (_a = list.find((m) => String(m.id) === String(assignee.id))) == null ? void 0 : _a.id;
-  const named = list.filter((m) => m.name === assignee.name);
-  return named.length === 1 ? named[0].id : void 0;
-}
-function readProject(v) {
-  if (!v) return null;
-  if (typeof v === "string") return v;
-  if (typeof v !== "object") return null;
-  const p = v.key || v.prefix || v.name;
-  return p ? String(p) : null;
-}
-function projectOf(report) {
-  var _a;
-  const p = readProject(report == null ? void 0 : report.project) || readProject((_a = report == null ? void 0 : report.ticket) == null ? void 0 : _a.project);
-  if (p) return p;
-  const key = typeof (report == null ? void 0 : report.ticketKey) === "string" ? report.ticketKey : "";
-  const dash = key.lastIndexOf("-");
-  return dash > 0 ? key.slice(0, dash) : null;
-}
-var assigneeKey = (report) => {
-  var _a, _b;
-  return (_b = (_a = assigneeOf(report)) == null ? void 0 : _a.name) != null ? _b : UNASSIGNED;
-};
-var projectKey = (report) => {
-  var _a;
-  return (_a = projectOf(report)) != null ? _a : NO_PROJECT;
-};
-var stateLabel = (s) => STATE_LABELS[s] || s;
-var kindLabel = (k) => KIND_LABELS[k] || k;
-var ORDER = Object.keys(STATE_LABELS);
-var byState = (a, b) => {
-  const i = ORDER.indexOf(a);
-  const j = ORDER.indexOf(b);
-  return (i < 0 ? ORDER.length : i) - (j < 0 ? ORDER.length : j);
-};
-function filterOptions(items, selected = {}) {
-  const list = items || [];
-  const states = new Set(list.map((r) => r.triageState).filter(Boolean));
-  const kinds = new Set(list.map((r) => r.kind).filter(Boolean));
-  const names = new Set(list.map((r) => {
-    var _a;
-    return (_a = assigneeOf(r)) == null ? void 0 : _a.name;
-  }).filter(Boolean));
-  const projects = new Set(list.map(projectOf).filter(Boolean));
-  const noProject = list.some((r) => !projectOf(r)) || selected.project === NO_PROJECT;
-  if (selected.status) states.add(selected.status);
-  if (selected.project && selected.project !== NO_PROJECT) projects.add(selected.project);
-  if (selected.kind) kinds.add(selected.kind);
-  if (selected.assignee && selected.assignee !== UNASSIGNED) names.add(selected.assignee);
-  return {
-    status: [...states].sort(byState).map((s) => ({ value: s, label: stateLabel(s) })),
-    assignee: [
-      { value: UNASSIGNED, label: "Unassigned" },
-      ...[...names].sort((a, b) => a.localeCompare(b)).map((n) => ({ value: n, label: n }))
-    ],
-    kind: [...kinds].map((k) => ({ value: k, label: kindLabel(k) })),
-    project: [
-      ...[...projects].sort((a, b) => a.localeCompare(b)).map((p) => ({ value: p, label: p })),
-      ...noProject ? [{ value: NO_PROJECT, label: "No project" }] : []
-    ]
-  };
-}
-function filterReports(items, { status, assignee, kind, project } = {}) {
-  return (items || []).filter((r) => (!status || r.triageState === status) && (!kind || r.kind === kind) && (!assignee || assigneeKey(r) === assignee) && (!project || projectKey(r) === project));
-}
-function editCapability({ canEdit, members, transport } = {}) {
-  const can = canEdit === true;
-  return {
-    status: can && typeof (transport == null ? void 0 : transport.updateFeedbackState) === "function",
-    assignee: can && Array.isArray(members) && members.length > 0 && typeof (transport == null ? void 0 : transport.updateTicketAssignee) === "function"
-  };
-}
-var FIELDS = {
-  status: { read: (r) => r.triageState, write: (r, v) => ({ ...r, triageState: v }) },
-  // Both places, so an explicit unassign is not read back from ticket.assignee.
-  assignee: {
-    read: (r) => {
-      var _a;
-      return { assignee: r.assignee, ticket: (_a = r.ticket) == null ? void 0 : _a.assignee };
-    },
-    write: (r, v) => ({ ...r, assignee: v.assignee, ticket: r.ticket ? { ...r.ticket, assignee: v.ticket } : r.ticket })
-  }
-};
-function createReportStore(onChange = () => {
-}) {
-  let items = null;
-  let started = 0;
-  let landed = 0;
-  const edits = /* @__PURE__ */ new Map();
-  const emit = () => onChange(items);
-  const write = (id, field, value) => {
-    if (items) items = items.map((r) => r.id === id ? FIELDS[field].write(r, value) : r);
-  };
-  return {
-    get items() {
-      return items;
-    },
-    isBusy: (id, field) => {
-      var _a;
-      return !!((_a = edits.get(`${id}:${field}`)) == null ? void 0 : _a.pending);
-    },
-    /** fetch: () => Promise<{ items }>. A failed fetch shows an empty list. */
-    load(fetch) {
-      const seq = ++started;
-      return new Promise((res) => res(fetch())).then((r) => (r == null ? void 0 : r.items) || [], () => []).then((list) => {
-        if (seq !== started) return;
-        landed = seq;
-        items = list;
-        for (const [k, e] of edits) {
-          const row = items.find((r) => r.id === e.id);
-          if (e.pending) {
-            if (row && seq > e.staleUntil) e.base = FIELDS[e.field].read(row);
-            write(e.id, e.field, e.value);
-          } else {
-            if (seq <= e.settledAt) write(e.id, e.field, e.value);
-            edits.delete(k);
-          }
-        }
-        emit();
-      });
-    },
-    /** Shows value at once, then call(); resolves true on success, false after reverting. */
-    edit(row, field, value, call) {
-      const k = `${row.id}:${field}`;
-      const prior = edits.get(k);
-      if (prior == null ? void 0 : prior.pending) return Promise.resolve(false);
-      const cur = (items == null ? void 0 : items.find((r) => r.id === row.id)) || row;
-      const e = { id: row.id, field, value, base: FIELDS[field].read(cur), pending: true, staleUntil: prior ? prior.settledAt : 0 };
-      edits.set(k, e);
-      write(row.id, field, value);
-      emit();
-      return new Promise((res) => res(call())).then(() => {
-        if (edits.get(k) !== e) return true;
-        e.pending = false;
-        e.settledAt = started;
-        if (landed === started) edits.delete(k);
-        emit();
-        return true;
-      }, () => {
-        if (edits.get(k) === e) {
-          if (prior && !prior.pending && prior.settledAt > landed) edits.set(k, prior);
-          else edits.delete(k);
-          write(e.id, field, e.base);
-          emit();
-        }
-        return false;
-      });
-    }
-  };
-}
-
-// src/MyReports.jsx
-import { jsx as jsx4, jsxs as jsxs3 } from "react/jsx-runtime";
-var { Text: Text2 } = Typography2;
-var STATE_COLORS = { new: "blue", acknowledged: "geekblue", in_progress: "gold", testing: "cyan", done: "green", dismissed: "default" };
-var FILL = { in_progress: 0.5, testing: 0.75 };
-var C = 2 * Math.PI * 3;
-function StatusIcon({ state: state2 }) {
-  const done = state2 === "done";
-  return /* @__PURE__ */ jsxs3("svg", { className: `kf-st kf-st--${state2}`, width: "16", height: "16", viewBox: "0 0 16 16", "aria-hidden": "true", children: [
-    /* @__PURE__ */ jsx4("circle", { cx: "8", cy: "8", r: "6.5", fill: done ? "currentColor" : "none", stroke: "currentColor", strokeWidth: "1.5", strokeDasharray: state2 === "new" ? "2.2 1.9" : void 0 }),
-    FILL[state2] && /* @__PURE__ */ jsx4("circle", { cx: "8", cy: "8", r: "3", fill: "none", stroke: "currentColor", strokeWidth: "6", strokeDasharray: `${FILL[state2] * C} ${C}`, transform: "rotate(-90 8 8)" }),
-    done && /* @__PURE__ */ jsx4("path", { d: "M5 8.2l2 2 4-4.2", fill: "none", stroke: "#fff", strokeWidth: "1.6", strokeLinecap: "round", strokeLinejoin: "round" }),
-    state2 === "dismissed" && /* @__PURE__ */ jsx4("path", { d: "M5.8 5.8l4.4 4.4M10.2 5.8l-4.4 4.4", stroke: "currentColor", strokeWidth: "1.5", strokeLinecap: "round" })
-  ] });
-}
-var StatusLabel = ({ state: state2 }) => /* @__PURE__ */ jsxs3("span", { className: "kf-status", children: [
-  /* @__PURE__ */ jsx4(StatusIcon, { state: state2 }),
-  /* @__PURE__ */ jsx4("span", { className: `kf-st-label kf-st--${state2}`, children: STATE_LABELS[state2] || state2 })
-] });
-function relTime(iso) {
-  const d = new Date(iso);
-  const s = Math.round((Date.now() - d.getTime()) / 1e3);
-  if (s < 60) return "just now";
-  if (s < 3600) return `${Math.floor(s / 60)} min ago`;
-  if (s < 86400) return `${Math.floor(s / 3600)} h ago`;
-  if (s < 7 * 86400) return `${Math.floor(s / 86400)} d ago`;
-  return d.toLocaleDateString();
-}
-var STATUS_OPTIONS = Object.keys(STATE_LABELS).map((st) => ({ value: st, label: /* @__PURE__ */ jsx4(StatusLabel, { state: st }) }));
-var UNASSIGN = "__unassigned";
-var small = { size: "small", popupMatchSelectWidth: false };
-function MyReports({ onOpenTicket, refreshKey, canEdit, members }) {
-  const { transport, myReports } = useReportConfig();
-  const [, rerender] = useState3(0);
-  const store = useRef4(null);
-  if (!store.current) store.current = createReportStore(() => rerender((n) => n + 1));
-  const [filters, setFilters] = useState3(NO_FILTERS);
-  const statusFilter = useRef4(null);
-  useEffect5(() => {
-    store.current.load(() => transport.fetchMyFeedback());
-  }, [refreshKey]);
-  const items = store.current.items;
-  if (items === null) return /* @__PURE__ */ jsx4(Skeleton, { active: true, paragraph: { rows: 3 } });
-  if (!items.length) return /* @__PURE__ */ jsx4(Empty, { description: "You have not reported anything yet.", image: Empty.PRESENTED_IMAGE_SIMPLE });
-  const team = members != null ? members : myReports == null ? void 0 : myReports.members;
-  const can = editCapability({ canEdit: canEdit != null ? canEdit : myReports == null ? void 0 : myReports.canEdit, members: team, transport });
-  const options = filterOptions(items, filters);
-  const rows = filterReports(items, filters);
-  const setFilter = (key) => (value) => setFilters((f) => ({ ...f, [key]: value }));
-  const clearFilters = () => {
-    var _a;
-    setFilters(NO_FILTERS);
-    (_a = statusFilter.current) == null ? void 0 : _a.focus();
-  };
-  const busy = (r, field) => store.current.isBusy(r.id, field);
-  const setStatus = (r, state2) => store.current.edit(r, "status", state2, () => transport.updateFeedbackState(r.id, state2));
-  const setAssignee = (r, value) => {
-    const m = value === UNASSIGN ? null : team.find((x) => x.id === value);
-    const next = m ? { id: m.id, name: m.name } : null;
-    store.current.edit(r, "assignee", { assignee: next, ticket: next }, () => transport.updateTicketAssignee(r.ticketKey, m ? m.id : null));
-  };
-  const assigneeValue = (r) => {
-    const a = assigneeOf(r);
-    const id = assigneeMemberId(a, team);
-    if (id === null) return UNASSIGN;
-    return id !== void 0 ? id : `name:${a.name}`;
-  };
-  const assigneeOptions = (r) => {
-    const v = assigneeValue(r);
-    const list = [{ value: UNASSIGN, label: "Unassigned" }, ...team.map((m) => ({ value: m.id, label: m.name }))];
-    return typeof v === "string" && v.startsWith("name:") ? [...list, { value: v, label: v.slice(5), disabled: true }] : list;
-  };
-  return /* @__PURE__ */ jsxs3("div", { children: [
-    /* @__PURE__ */ jsxs3("div", { className: "kf-reports-filters", children: [
-      /* @__PURE__ */ jsx4(
-        Select,
-        {
-          ...small,
-          ref: statusFilter,
-          allowClear: true,
-          placeholder: "All statuses",
-          "aria-label": "Filter by status",
-          value: filters.status,
-          onChange: setFilter("status"),
-          options: options.status.map((o) => ({ value: o.value, label: /* @__PURE__ */ jsx4(StatusLabel, { state: o.value }) }))
-        }
-      ),
-      /* @__PURE__ */ jsx4(
-        Select,
-        {
-          ...small,
-          allowClear: true,
-          placeholder: "All projects",
-          "aria-label": "Filter by project",
-          value: filters.project,
-          onChange: setFilter("project"),
-          options: options.project
-        }
-      ),
-      /* @__PURE__ */ jsx4(
-        Select,
-        {
-          ...small,
-          allowClear: true,
-          placeholder: "All assignees",
-          "aria-label": "Filter by assignee",
-          value: filters.assignee,
-          onChange: setFilter("assignee"),
-          options: options.assignee
-        }
-      ),
-      (options.kind.length > 1 || filters.kind) && /* @__PURE__ */ jsx4(
-        Select,
-        {
-          ...small,
-          allowClear: true,
-          placeholder: "All kinds",
-          "aria-label": "Filter by kind",
-          value: filters.kind,
-          onChange: setFilter("kind"),
-          options: options.kind
-        }
-      )
-    ] }),
-    !rows.length && /* @__PURE__ */ jsx4(Empty, { description: "No reports match", image: Empty.PRESENTED_IMAGE_SIMPLE, children: /* @__PURE__ */ jsx4(Button3, { type: "link", onClick: clearFilters, children: "Clear filters" }) }),
-    rows.map((r) => {
-      var _a;
-      const editAssignee = can.assignee && !!r.ticketKey;
-      const editing = can.status || editAssignee;
-      const project = projectOf(r);
-      return /* @__PURE__ */ jsxs3("div", { className: `kf-report${editing ? " kf-report--edit" : ""}`, children: [
-        /* @__PURE__ */ jsx4(StatusIcon, { state: r.triageState }),
-        /* @__PURE__ */ jsxs3("div", { style: { minWidth: 0 }, children: [
-          /* @__PURE__ */ jsx4("div", { className: "t", style: { overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }, children: ((_a = r.ticket) == null ? void 0 : _a.title) || r.summary }),
-          /* @__PURE__ */ jsxs3("div", { className: "s", children: [
-            /* @__PURE__ */ jsxs3("span", { className: "kf-report-meta", children: [
-              /* @__PURE__ */ jsx4("span", { className: `kf-st-label kf-st--${r.triageState}`, children: STATE_LABELS[r.triageState] || r.triageState }),
-              " \xB7 ",
-              KIND_LABELS[r.kind] || r.kind,
-              project ? ` \xB7 ${project}` : "",
-              " \xB7 ",
-              relTime(r.createdAt),
-              r.route ? ` \xB7 ${r.route}` : ""
-            ] }),
-            /* @__PURE__ */ jsx4("span", { className: "kf-report-who", children: ` \xB7 ${assigneeLabel(r)}` })
-          ] })
-        ] }),
-        (editing || r.ticketKey) && /* @__PURE__ */ jsxs3("div", { className: "kf-report-end", children: [
-          editing && /* @__PURE__ */ jsxs3("div", { className: "kf-report-edit", children: [
-            can.status && /* @__PURE__ */ jsx4(
-              Select,
-              {
-                ...small,
-                className: "kf-report-status",
-                "aria-label": "Status",
-                value: r.triageState,
-                options: STATUS_OPTIONS,
-                onChange: (v) => setStatus(r, v),
-                disabled: busy(r, "status"),
-                loading: busy(r, "status")
-              }
-            ),
-            editAssignee && /* @__PURE__ */ jsx4(
-              Select,
-              {
-                ...small,
-                className: "kf-report-assignee",
-                "aria-label": "Assignee",
-                value: assigneeValue(r),
-                options: assigneeOptions(r),
-                onChange: (v) => setAssignee(r, v),
-                showSearch: true,
-                optionFilterProp: "label",
-                disabled: busy(r, "assignee"),
-                loading: busy(r, "assignee")
-              }
-            )
-          ] }),
-          r.ticketKey && /* @__PURE__ */ jsx4(Button3, { size: "small", type: "link", onClick: () => onOpenTicket == null ? void 0 : onOpenTicket(r.ticketKey), children: r.ticketKey })
-        ] })
-      ] }, r.id);
-    }),
-    /* @__PURE__ */ jsx4(Text2, { type: "secondary", style: { fontSize: 12 }, children: "You are notified when a report changes state or gets a reply." })
-  ] });
+  return { buildSha: "dev", appName: "KIDS", getImpersonation: null, liveCaptions: true, ...config };
 }
 
 // src/capture.js
@@ -2151,138 +1709,6 @@ async function pinSession({ pins = [], signal, doc = document, win = window } = 
   return list;
 }
 
-// src/metadata.js
-import Bowser from "bowser";
-function browserInfo() {
-  try {
-    const p = Bowser.getParser(window.navigator.userAgent);
-    const b = p.getBrowser();
-    const os = p.getOS();
-    const platform = p.getPlatform();
-    return {
-      name: b.name || null,
-      version: b.version || null,
-      os: os.name || null,
-      osVersion: os.versionName || os.version || null,
-      platform: platform.type || null,
-      ua: window.navigator.userAgent.slice(0, 300)
-    };
-  } catch {
-    return { ua: window.navigator.userAgent.slice(0, 300) };
-  }
-}
-function isDesktop() {
-  try {
-    const type = Bowser.getParser(window.navigator.userAgent).getPlatform().type;
-    return !type || type === "desktop";
-  } catch {
-    return true;
-  }
-}
-function pageMetadata({ buildSha = "dev", getImpersonation } = {}) {
-  var _a, _b, _c;
-  let impersonating = null;
-  try {
-    impersonating = ((_a = getImpersonation == null ? void 0 : getImpersonation()) == null ? void 0 : _a.email) || null;
-  } catch {
-    impersonating = null;
-  }
-  return {
-    browser: browserInfo(),
-    viewport: {
-      width: window.innerWidth,
-      height: window.innerHeight,
-      dpr: window.devicePixelRatio || 1,
-      screen: `${((_b = window.screen) == null ? void 0 : _b.width) || 0}x${((_c = window.screen) == null ? void 0 : _c.height) || 0}`
-    },
-    language: window.navigator.language || null,
-    timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || null,
-    online: window.navigator.onLine,
-    buildSha: buildSha || "dev",
-    impersonating,
-    capturedAt: (/* @__PURE__ */ new Date()).toISOString()
-  };
-}
-
-// src/diagnostics.js
-var WIDGET_VERSION = "1.16.0";
-var REPORT_TOOL_KIND = "report-tool";
-var REPORT_TOOL_PREFIX = "Report tool: ";
-var MAX_TEXT2 = 280;
-var MAX_STACK = 2e3;
-function clipText(v, max = MAX_TEXT2) {
-  if (v == null) return null;
-  const s = String(v).trim();
-  if (!s) return null;
-  return s.length > max ? `${s.slice(0, max)}\u2026 (+${s.length - max} chars)` : s;
-}
-function errorRecord(stage, e) {
-  var _a;
-  if (!e) return null;
-  return {
-    stage: stage || null,
-    message: clipText((_a = e.message) != null ? _a : e, 600),
-    stack: typeof e.stack === "string" ? e.stack.slice(0, MAX_STACK) : null
-  };
-}
-function buildDiagnostics({
-  state: state2,
-  progress,
-  lastError,
-  failedAttachments,
-  browser,
-  viewport,
-  form = {},
-  now = /* @__PURE__ */ new Date()
-} = {}) {
-  var _a, _b, _c;
-  const f = form;
-  return {
-    widgetVersion: WIDGET_VERSION,
-    state: state2 || "unknown",
-    progress: progress || null,
-    lastError: lastError || null,
-    form: {
-      kind: f.kind || null,
-      severity: f.kind === "bug" ? f.severity || null : null,
-      summary: clipText(f.summary),
-      expected: clipText(f.expected),
-      steps: clipText(f.steps),
-      transcript: null,
-      // voice text is in summary; the key stays
-      screenshot: f.shot ? { method: f.shot.method || null, annotated: Boolean(f.shot.annotated) } : null,
-      voiceNote: f.voice ? { durationMs: (_a = f.voice.durationMs) != null ? _a : null, mimeType: f.voice.mimeType || null } : null,
-      screenRecording: f.screen ? { durationMs: (_b = f.screen.durationMs) != null ? _b : null, mimeType: f.screen.mimeType || null } : null,
-      files: (f.files || []).map((x) => {
-        var _a2;
-        return { name: x.name, type: x.type || null, size: (_a2 = x.size) != null ? _a2 : null };
-      }),
-      element: ((_c = f.element) == null ? void 0 : _c.selector) || null
-    },
-    failedAttachments: (failedAttachments || []).map((a) => ({ name: a.name, error: clipText(a.error, 300) })),
-    browser: browser || null,
-    viewport: viewport || null,
-    capturedAt: now.toISOString()
-  };
-}
-function buildReportToolPayload({ text, diagnostics, pageUrl = null, route = null, context = {} }) {
-  const said = String(text || "").trim();
-  return {
-    kind: REPORT_TOOL_KIND,
-    severity: null,
-    summary: `${REPORT_TOOL_PREFIX}${said || "(no description, see diagnostics)"}`.slice(0, 2e4),
-    expected: null,
-    steps: null,
-    transcript: null,
-    transcriptSource: null,
-    pageUrl,
-    route,
-    // Inside context (not top level): both adapters and the KIDS server keep
-    // `context` as-is, while unknown top-level fields are dropped.
-    context: { ...context, diagnostics }
-  };
-}
-
 // src/reportForm.js
 function pickOffer({ shot, picked, capturing, hidden }) {
   return {
@@ -2396,6 +1822,639 @@ function feedbackPayload({ kind, severity, summary, expected, steps, voice, pick
     context: { ...context, element: (picked == null ? void 0 : picked.description) || null, ...pins.length ? { pins: pinPayload(pins) } : {} }
   };
 }
+var NEEDS_TEXT = " Write a few words above so you can send it.";
+function voiceNote({ liveCaptions, captions, out, error }) {
+  var _a;
+  if (!liveCaptions) {
+    if (error) return `Your words could not be written out. ${String(error.message || "The transcription failed").replace(/\.?\s*$/, ".")} The recording is attached.${NEEDS_TEXT}`;
+    if (out == null ? void 0 : out.unavailable) return `Voice transcription isn't set up. An admin can set it up under AI Settings. The recording is attached.${NEEDS_TEXT}`;
+    return ((_a = out == null ? void 0 : out.text) == null ? void 0 : _a.trim()) ? null : `No words were heard. The recording is attached.${NEEDS_TEXT}`;
+  }
+  if (error) {
+    return captions ? `Kept your browser's captions \u2014 ${error.message}. The recording is attached either way.` : `Transcription failed: ${error.message}. The recording is still attached to the report.${NEEDS_TEXT}`;
+  }
+  if (!(out == null ? void 0 : out.unavailable)) return null;
+  return captions ? "Transcribed by your browser. An admin can add a transcription key under AI Settings for higher accuracy." : `No transcription is configured on the server and this browser has no speech recognition \u2014 the recording is attached as audio.${NEEDS_TEXT}`;
+}
+function voiceHint({ liveCaptions, available, speech }) {
+  if (available) return "Say what happened \u2014 it is written into the description above and the recording is attached.";
+  if (!liveCaptions && available === false) {
+    return "Voice transcription isn't set up, so your words won't be written out. The recording is still attached. An admin can set it up under AI Settings.";
+  }
+  if (liveCaptions && speech) return "Say what happened \u2014 your browser writes it into the description above and the recording is attached.";
+  return "Say what happened \u2014 the recording is attached to the report.";
+}
+
+// src/VoicePanel.jsx
+import { Fragment, jsx as jsx3, jsxs as jsxs2 } from "react/jsx-runtime";
+var { Text } = Typography;
+function download({ blob, filename }) {
+  const url = URL.createObjectURL(blob);
+  const a = Object.assign(document.createElement("a"), { href: url, download: filename });
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1e4);
+}
+function VoicePanel({ value, onChange, session, transcriptionAvailable, onBusy, recorderRef, disabled }) {
+  const { transport, liveCaptions } = useReportConfig();
+  const rec = useMediaRecorder({ kind: "audio", captions: liveCaptions, maxMs: 5 * 60 * 1e3 });
+  const { transcribing, note } = session.status;
+  const setNote = (n) => session.setStatus((s) => ({ ...s, note: n }));
+  const remove = () => {
+    session.next();
+    session.setStatus({ transcribing: null, note: null });
+    onChange(null);
+  };
+  if (recorderRef) recorderRef.current = rec;
+  const busy = rec.status !== "idle";
+  useEffect4(() => {
+    onBusy == null ? void 0 : onBusy(busy);
+    return () => onBusy == null ? void 0 : onBusy(false);
+  }, [busy]);
+  useEffect4(() => {
+    if (!rec.result) return;
+    const id = session.next();
+    const { blob, mimeType, durationMs, captions } = rec.result;
+    const filename = `voice-note.${extensionFor(mimeType)}`;
+    const added2 = Boolean(captions) && session.addTranscript(id, captions);
+    onChange({ blob, mimeType, durationMs, filename, transcript: added2 ? captions : "", transcriptSource: added2 ? "browser" : null });
+    rec.reset(rec.error);
+    transcribe(id, { blob, filename, captions });
+  }, [rec.result]);
+  const recording = rec.status === "recording";
+  useEffect4(() => {
+    if (!recording || !transcribing) return;
+    session.next();
+    session.setStatus({ transcribing: null, note: liveCaptions ? null : "The earlier recording was not written out, because a new one was started. It is attached." });
+  }, [recording]);
+  const transcribe = async (id, { blob, filename, captions }) => {
+    session.setStatus({ transcribing: id, note: null });
+    try {
+      const out = await transport.transcribeAudio(blob, { filename, signal: session.signal() });
+      if (!session.isCurrent(id)) return;
+      if (!out.unavailable && out.text && session.addTranscript(id, out.text)) {
+        onChange((prev) => ({ ...prev || {}, transcript: out.text, transcriptSource: out.provider }));
+      }
+      setNote(voiceNote({ liveCaptions, captions, out }));
+    } catch (error) {
+      if (!session.isCurrent(id)) return;
+      setNote(voiceNote({ liveCaptions, captions, error }));
+    } finally {
+      session.setStatus((s) => s.transcribing === id ? { ...s, transcribing: null } : s);
+    }
+  };
+  const retry = () => transcribe(session.next(), value);
+  if (!supportsRecording()) {
+    return /* @__PURE__ */ jsx3(Text, { type: "secondary", style: { fontSize: 12.5 }, children: "Voice notes need a browser with microphone recording." });
+  }
+  const added = Boolean(value == null ? void 0 : value.transcript) && !recording;
+  return /* @__PURE__ */ jsxs2("div", { style: { display: "grid", gap: 8 }, children: [
+    /* @__PURE__ */ jsxs2("div", { className: "kf-voice", children: [
+      recording ? /* @__PURE__ */ jsxs2(Button2, { danger: true, icon: /* @__PURE__ */ jsx3(StopOutlined, {}), onClick: rec.stop, children: [
+        "Stop ",
+        formatMs(rec.elapsedMs)
+      ] }) : (
+        // Not disabled while transcribing: disabling the focused button drops focus to <body>.
+        /* @__PURE__ */ jsx3(Button2, { icon: /* @__PURE__ */ jsx3(AudioOutlined, {}), loading: busy, disabled, onClick: rec.start, children: value ? "Record again" : "Describe it by voice" })
+      ),
+      recording && /* @__PURE__ */ jsx3("div", { className: "kf-level", children: /* @__PURE__ */ jsx3("i", { style: { width: `${Math.round(rec.level * 100)}%` } }) }),
+      recording && !liveCaptions && /* @__PURE__ */ jsx3(Text, { type: "secondary", style: { fontSize: 12 }, children: "Recording\u2026" }),
+      !recording && value && /* @__PURE__ */ jsxs2(Fragment, { children: [
+        /* @__PURE__ */ jsxs2(Text, { type: "secondary", style: { fontSize: 12 }, children: [
+          value.filename,
+          " \xB7 ",
+          formatMs(value.durationMs || 0)
+        ] }),
+        /* @__PURE__ */ jsx3(Button2, { size: "small", type: "text", icon: /* @__PURE__ */ jsx3(DeleteOutlined2, {}), onClick: remove, "aria-label": "Remove voice note" })
+      ] }),
+      transcribing && /* @__PURE__ */ jsxs2(Text, { type: "secondary", style: { fontSize: 12 }, children: [
+        /* @__PURE__ */ jsx3(LoadingOutlined, {}),
+        " Transcribing\u2026"
+      ] })
+    ] }),
+    recording && liveCaptions && /* @__PURE__ */ jsx3("div", { className: "kf-caption", children: rec.liveCaption || (supportsSpeech() ? "Listening\u2026" : "Recording (live captions are not available in this browser).") }),
+    !recording && !value && /* @__PURE__ */ jsx3(Text, { type: "secondary", style: { fontSize: 12 }, children: voiceHint({ liveCaptions, available: transcriptionAvailable, speech: supportsSpeech() }) }),
+    rec.error && /* @__PURE__ */ jsx3(Alert, { type: "warning", showIcon: true, message: rec.error, style: { borderRadius: 8 } }),
+    note && !recording && /* @__PURE__ */ jsx3(
+      Alert,
+      {
+        type: liveCaptions ? "info" : "warning",
+        showIcon: true,
+        style: { borderRadius: 8 },
+        message: liveCaptions ? note : /* @__PURE__ */ jsxs2(Fragment, { children: [
+          note,
+          value && /* @__PURE__ */ jsxs2("div", { style: { display: "flex", flexWrap: "wrap", gap: 8, marginTop: 8 }, children: [
+            /* @__PURE__ */ jsx3(Button2, { size: "small", icon: /* @__PURE__ */ jsx3(ReloadOutlined, {}), onClick: retry, children: "Try again" }),
+            /* @__PURE__ */ jsx3(Button2, { size: "small", icon: /* @__PURE__ */ jsx3(DownloadOutlined, {}), onClick: () => download(value), children: "Download recording" })
+          ] })
+        ] })
+      }
+    ),
+    /* @__PURE__ */ jsx3("div", { "aria-live": "polite", style: added ? void 0 : { marginTop: -8 }, children: added && /* @__PURE__ */ jsxs2(Text, { type: "secondary", style: { fontSize: 12 }, children: [
+      "Added to the description above (",
+      value.transcriptSource === "browser" ? "browser captions" : `transcribed by ${value.transcriptSource || "the server"}`,
+      ")."
+    ] }) })
+  ] });
+}
+
+// src/MyReports.jsx
+import React4, { useEffect as useEffect5, useRef as useRef3, useState as useState3 } from "react";
+import { Empty, Skeleton, Typography as Typography2, Button as Button3, Select } from "antd";
+
+// src/reportFilters.js
+var STATE_LABELS = { new: "New", acknowledged: "Acknowledged", in_progress: "In progress", testing: "Testing", done: "Done", dismissed: "Dismissed" };
+var KIND_LABELS = { bug: "Bug", idea: "Idea", question: "Question", "report-tool": "Report tool" };
+var UNASSIGNED = "unassigned";
+var NO_PROJECT = "no-project";
+var NO_FILTERS = { status: void 0, project: void 0, assignee: void 0, kind: void 0 };
+function readAssignee(v) {
+  var _a;
+  if (!v) return null;
+  if (typeof v === "string") return { id: null, name: v };
+  if (typeof v !== "object") return null;
+  const name = v.name || v.displayName || v.email;
+  return name ? { id: (_a = v.id) != null ? _a : null, name: String(name) } : null;
+}
+function assigneeOf(report) {
+  var _a;
+  return readAssignee(report == null ? void 0 : report.assignee) || readAssignee((_a = report == null ? void 0 : report.ticket) == null ? void 0 : _a.assignee);
+}
+function assigneeLabel(report) {
+  var _a;
+  return ((_a = assigneeOf(report)) == null ? void 0 : _a.name) || "Unassigned";
+}
+function assigneeMemberId(assignee, members) {
+  var _a;
+  if (!assignee) return null;
+  const list = members || [];
+  if (assignee.id != null && assignee.id !== "") return (_a = list.find((m) => String(m.id) === String(assignee.id))) == null ? void 0 : _a.id;
+  const named = list.filter((m) => m.name === assignee.name);
+  return named.length === 1 ? named[0].id : void 0;
+}
+function readProject(v) {
+  if (!v) return null;
+  if (typeof v === "string") return v;
+  if (typeof v !== "object") return null;
+  const p = v.key || v.prefix || v.name;
+  return p ? String(p) : null;
+}
+function projectOf(report) {
+  var _a;
+  const p = readProject(report == null ? void 0 : report.project) || readProject((_a = report == null ? void 0 : report.ticket) == null ? void 0 : _a.project);
+  if (p) return p;
+  const key = typeof (report == null ? void 0 : report.ticketKey) === "string" ? report.ticketKey : "";
+  const dash = key.lastIndexOf("-");
+  return dash > 0 ? key.slice(0, dash) : null;
+}
+var assigneeKey = (report) => {
+  var _a, _b;
+  return (_b = (_a = assigneeOf(report)) == null ? void 0 : _a.name) != null ? _b : UNASSIGNED;
+};
+var projectKey = (report) => {
+  var _a;
+  return (_a = projectOf(report)) != null ? _a : NO_PROJECT;
+};
+var stateLabel = (s) => STATE_LABELS[s] || s;
+var kindLabel = (k) => KIND_LABELS[k] || k;
+var ORDER = Object.keys(STATE_LABELS);
+var byState = (a, b) => {
+  const i = ORDER.indexOf(a);
+  const j = ORDER.indexOf(b);
+  return (i < 0 ? ORDER.length : i) - (j < 0 ? ORDER.length : j);
+};
+function filterOptions(items, selected = {}) {
+  const list = items || [];
+  const states = new Set(list.map((r) => r.triageState).filter(Boolean));
+  const kinds = new Set(list.map((r) => r.kind).filter(Boolean));
+  const names = new Set(list.map((r) => {
+    var _a;
+    return (_a = assigneeOf(r)) == null ? void 0 : _a.name;
+  }).filter(Boolean));
+  const projects = new Set(list.map(projectOf).filter(Boolean));
+  const noProject = list.some((r) => !projectOf(r)) || selected.project === NO_PROJECT;
+  if (selected.status) states.add(selected.status);
+  if (selected.project && selected.project !== NO_PROJECT) projects.add(selected.project);
+  if (selected.kind) kinds.add(selected.kind);
+  if (selected.assignee && selected.assignee !== UNASSIGNED) names.add(selected.assignee);
+  return {
+    status: [...states].sort(byState).map((s) => ({ value: s, label: stateLabel(s) })),
+    assignee: [
+      { value: UNASSIGNED, label: "Unassigned" },
+      ...[...names].sort((a, b) => a.localeCompare(b)).map((n) => ({ value: n, label: n }))
+    ],
+    kind: [...kinds].map((k) => ({ value: k, label: kindLabel(k) })),
+    project: [
+      ...[...projects].sort((a, b) => a.localeCompare(b)).map((p) => ({ value: p, label: p })),
+      ...noProject ? [{ value: NO_PROJECT, label: "No project" }] : []
+    ]
+  };
+}
+function filterReports(items, { status, assignee, kind, project } = {}) {
+  return (items || []).filter((r) => (!status || r.triageState === status) && (!kind || r.kind === kind) && (!assignee || assigneeKey(r) === assignee) && (!project || projectKey(r) === project));
+}
+function editCapability({ canEdit, members, transport } = {}) {
+  const can = canEdit === true;
+  return {
+    status: can && typeof (transport == null ? void 0 : transport.updateFeedbackState) === "function",
+    assignee: can && Array.isArray(members) && members.length > 0 && typeof (transport == null ? void 0 : transport.updateTicketAssignee) === "function"
+  };
+}
+var FIELDS = {
+  status: { read: (r) => r.triageState, write: (r, v) => ({ ...r, triageState: v }) },
+  // Both places, so an explicit unassign is not read back from ticket.assignee.
+  assignee: {
+    read: (r) => {
+      var _a;
+      return { assignee: r.assignee, ticket: (_a = r.ticket) == null ? void 0 : _a.assignee };
+    },
+    write: (r, v) => ({ ...r, assignee: v.assignee, ticket: r.ticket ? { ...r.ticket, assignee: v.ticket } : r.ticket })
+  }
+};
+function createReportStore(onChange = () => {
+}) {
+  let items = null;
+  let started = 0;
+  let landed = 0;
+  const edits = /* @__PURE__ */ new Map();
+  const emit = () => onChange(items);
+  const write = (id, field, value) => {
+    if (items) items = items.map((r) => r.id === id ? FIELDS[field].write(r, value) : r);
+  };
+  return {
+    get items() {
+      return items;
+    },
+    isBusy: (id, field) => {
+      var _a;
+      return !!((_a = edits.get(`${id}:${field}`)) == null ? void 0 : _a.pending);
+    },
+    /** fetch: () => Promise<{ items }>. A failed fetch shows an empty list. */
+    load(fetch) {
+      const seq = ++started;
+      return new Promise((res) => res(fetch())).then((r) => (r == null ? void 0 : r.items) || [], () => []).then((list) => {
+        if (seq !== started) return;
+        landed = seq;
+        items = list;
+        for (const [k, e] of edits) {
+          const row = items.find((r) => r.id === e.id);
+          if (e.pending) {
+            if (row && seq > e.staleUntil) e.base = FIELDS[e.field].read(row);
+            write(e.id, e.field, e.value);
+          } else {
+            if (seq <= e.settledAt) write(e.id, e.field, e.value);
+            edits.delete(k);
+          }
+        }
+        emit();
+      });
+    },
+    /** Shows value at once, then call(); resolves true on success, false after reverting. */
+    edit(row, field, value, call) {
+      const k = `${row.id}:${field}`;
+      const prior = edits.get(k);
+      if (prior == null ? void 0 : prior.pending) return Promise.resolve(false);
+      const cur = (items == null ? void 0 : items.find((r) => r.id === row.id)) || row;
+      const e = { id: row.id, field, value, base: FIELDS[field].read(cur), pending: true, staleUntil: prior ? prior.settledAt : 0 };
+      edits.set(k, e);
+      write(row.id, field, value);
+      emit();
+      return new Promise((res) => res(call())).then(() => {
+        if (edits.get(k) !== e) return true;
+        e.pending = false;
+        e.settledAt = started;
+        if (landed === started) edits.delete(k);
+        emit();
+        return true;
+      }, () => {
+        if (edits.get(k) === e) {
+          if (prior && !prior.pending && prior.settledAt > landed) edits.set(k, prior);
+          else edits.delete(k);
+          write(e.id, field, e.base);
+          emit();
+        }
+        return false;
+      });
+    }
+  };
+}
+
+// src/MyReports.jsx
+import { jsx as jsx4, jsxs as jsxs3 } from "react/jsx-runtime";
+var { Text: Text2 } = Typography2;
+var STATE_COLORS = { new: "blue", acknowledged: "geekblue", in_progress: "gold", testing: "cyan", done: "green", dismissed: "default" };
+var FILL = { in_progress: 0.5, testing: 0.75 };
+var C = 2 * Math.PI * 3;
+function StatusIcon({ state: state2 }) {
+  const done = state2 === "done";
+  return /* @__PURE__ */ jsxs3("svg", { className: `kf-st kf-st--${state2}`, width: "16", height: "16", viewBox: "0 0 16 16", "aria-hidden": "true", children: [
+    /* @__PURE__ */ jsx4("circle", { cx: "8", cy: "8", r: "6.5", fill: done ? "currentColor" : "none", stroke: "currentColor", strokeWidth: "1.5", strokeDasharray: state2 === "new" ? "2.2 1.9" : void 0 }),
+    FILL[state2] && /* @__PURE__ */ jsx4("circle", { cx: "8", cy: "8", r: "3", fill: "none", stroke: "currentColor", strokeWidth: "6", strokeDasharray: `${FILL[state2] * C} ${C}`, transform: "rotate(-90 8 8)" }),
+    done && /* @__PURE__ */ jsx4("path", { d: "M5 8.2l2 2 4-4.2", fill: "none", stroke: "#fff", strokeWidth: "1.6", strokeLinecap: "round", strokeLinejoin: "round" }),
+    state2 === "dismissed" && /* @__PURE__ */ jsx4("path", { d: "M5.8 5.8l4.4 4.4M10.2 5.8l-4.4 4.4", stroke: "currentColor", strokeWidth: "1.5", strokeLinecap: "round" })
+  ] });
+}
+var StatusLabel = ({ state: state2 }) => /* @__PURE__ */ jsxs3("span", { className: "kf-status", children: [
+  /* @__PURE__ */ jsx4(StatusIcon, { state: state2 }),
+  /* @__PURE__ */ jsx4("span", { className: `kf-st-label kf-st--${state2}`, children: STATE_LABELS[state2] || state2 })
+] });
+function relTime(iso) {
+  const d = new Date(iso);
+  const s = Math.round((Date.now() - d.getTime()) / 1e3);
+  if (s < 60) return "just now";
+  if (s < 3600) return `${Math.floor(s / 60)} min ago`;
+  if (s < 86400) return `${Math.floor(s / 3600)} h ago`;
+  if (s < 7 * 86400) return `${Math.floor(s / 86400)} d ago`;
+  return d.toLocaleDateString();
+}
+var STATUS_OPTIONS = Object.keys(STATE_LABELS).map((st) => ({ value: st, label: /* @__PURE__ */ jsx4(StatusLabel, { state: st }) }));
+var UNASSIGN = "__unassigned";
+var small = { size: "small", popupMatchSelectWidth: false };
+function MyReports({ onOpenTicket, refreshKey, canEdit, members }) {
+  const { transport, myReports } = useReportConfig();
+  const [, rerender] = useState3(0);
+  const store = useRef3(null);
+  if (!store.current) store.current = createReportStore(() => rerender((n) => n + 1));
+  const [filters, setFilters] = useState3(NO_FILTERS);
+  const statusFilter = useRef3(null);
+  useEffect5(() => {
+    store.current.load(() => transport.fetchMyFeedback());
+  }, [refreshKey]);
+  const items = store.current.items;
+  if (items === null) return /* @__PURE__ */ jsx4(Skeleton, { active: true, paragraph: { rows: 3 } });
+  if (!items.length) return /* @__PURE__ */ jsx4(Empty, { description: "You have not reported anything yet.", image: Empty.PRESENTED_IMAGE_SIMPLE });
+  const team = members != null ? members : myReports == null ? void 0 : myReports.members;
+  const can = editCapability({ canEdit: canEdit != null ? canEdit : myReports == null ? void 0 : myReports.canEdit, members: team, transport });
+  const options = filterOptions(items, filters);
+  const rows = filterReports(items, filters);
+  const setFilter = (key) => (value) => setFilters((f) => ({ ...f, [key]: value }));
+  const clearFilters = () => {
+    var _a;
+    setFilters(NO_FILTERS);
+    (_a = statusFilter.current) == null ? void 0 : _a.focus();
+  };
+  const busy = (r, field) => store.current.isBusy(r.id, field);
+  const setStatus = (r, state2) => store.current.edit(r, "status", state2, () => transport.updateFeedbackState(r.id, state2));
+  const setAssignee = (r, value) => {
+    const m = value === UNASSIGN ? null : team.find((x) => x.id === value);
+    const next = m ? { id: m.id, name: m.name } : null;
+    store.current.edit(r, "assignee", { assignee: next, ticket: next }, () => transport.updateTicketAssignee(r.ticketKey, m ? m.id : null));
+  };
+  const assigneeValue = (r) => {
+    const a = assigneeOf(r);
+    const id = assigneeMemberId(a, team);
+    if (id === null) return UNASSIGN;
+    return id !== void 0 ? id : `name:${a.name}`;
+  };
+  const assigneeOptions = (r) => {
+    const v = assigneeValue(r);
+    const list = [{ value: UNASSIGN, label: "Unassigned" }, ...team.map((m) => ({ value: m.id, label: m.name }))];
+    return typeof v === "string" && v.startsWith("name:") ? [...list, { value: v, label: v.slice(5), disabled: true }] : list;
+  };
+  return /* @__PURE__ */ jsxs3("div", { children: [
+    /* @__PURE__ */ jsxs3("div", { className: "kf-reports-filters", children: [
+      /* @__PURE__ */ jsx4(
+        Select,
+        {
+          ...small,
+          ref: statusFilter,
+          allowClear: true,
+          placeholder: "All statuses",
+          "aria-label": "Filter by status",
+          value: filters.status,
+          onChange: setFilter("status"),
+          options: options.status.map((o) => ({ value: o.value, label: /* @__PURE__ */ jsx4(StatusLabel, { state: o.value }) }))
+        }
+      ),
+      /* @__PURE__ */ jsx4(
+        Select,
+        {
+          ...small,
+          allowClear: true,
+          placeholder: "All projects",
+          "aria-label": "Filter by project",
+          value: filters.project,
+          onChange: setFilter("project"),
+          options: options.project
+        }
+      ),
+      /* @__PURE__ */ jsx4(
+        Select,
+        {
+          ...small,
+          allowClear: true,
+          placeholder: "All assignees",
+          "aria-label": "Filter by assignee",
+          value: filters.assignee,
+          onChange: setFilter("assignee"),
+          options: options.assignee
+        }
+      ),
+      (options.kind.length > 1 || filters.kind) && /* @__PURE__ */ jsx4(
+        Select,
+        {
+          ...small,
+          allowClear: true,
+          placeholder: "All kinds",
+          "aria-label": "Filter by kind",
+          value: filters.kind,
+          onChange: setFilter("kind"),
+          options: options.kind
+        }
+      )
+    ] }),
+    !rows.length && /* @__PURE__ */ jsx4(Empty, { description: "No reports match", image: Empty.PRESENTED_IMAGE_SIMPLE, children: /* @__PURE__ */ jsx4(Button3, { type: "link", onClick: clearFilters, children: "Clear filters" }) }),
+    rows.map((r) => {
+      var _a;
+      const editAssignee = can.assignee && !!r.ticketKey;
+      const editing = can.status || editAssignee;
+      const project = projectOf(r);
+      return /* @__PURE__ */ jsxs3("div", { className: `kf-report${editing ? " kf-report--edit" : ""}`, children: [
+        /* @__PURE__ */ jsx4(StatusIcon, { state: r.triageState }),
+        /* @__PURE__ */ jsxs3("div", { style: { minWidth: 0 }, children: [
+          /* @__PURE__ */ jsx4("div", { className: "t", style: { overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }, children: ((_a = r.ticket) == null ? void 0 : _a.title) || r.summary }),
+          /* @__PURE__ */ jsxs3("div", { className: "s", children: [
+            /* @__PURE__ */ jsxs3("span", { className: "kf-report-meta", children: [
+              /* @__PURE__ */ jsx4("span", { className: `kf-st-label kf-st--${r.triageState}`, children: STATE_LABELS[r.triageState] || r.triageState }),
+              " \xB7 ",
+              KIND_LABELS[r.kind] || r.kind,
+              project ? ` \xB7 ${project}` : "",
+              " \xB7 ",
+              relTime(r.createdAt),
+              r.route ? ` \xB7 ${r.route}` : ""
+            ] }),
+            /* @__PURE__ */ jsx4("span", { className: "kf-report-who", children: ` \xB7 ${assigneeLabel(r)}` })
+          ] })
+        ] }),
+        (editing || r.ticketKey) && /* @__PURE__ */ jsxs3("div", { className: "kf-report-end", children: [
+          editing && /* @__PURE__ */ jsxs3("div", { className: "kf-report-edit", children: [
+            can.status && /* @__PURE__ */ jsx4(
+              Select,
+              {
+                ...small,
+                className: "kf-report-status",
+                "aria-label": "Status",
+                value: r.triageState,
+                options: STATUS_OPTIONS,
+                onChange: (v) => setStatus(r, v),
+                disabled: busy(r, "status"),
+                loading: busy(r, "status")
+              }
+            ),
+            editAssignee && /* @__PURE__ */ jsx4(
+              Select,
+              {
+                ...small,
+                className: "kf-report-assignee",
+                "aria-label": "Assignee",
+                value: assigneeValue(r),
+                options: assigneeOptions(r),
+                onChange: (v) => setAssignee(r, v),
+                showSearch: true,
+                optionFilterProp: "label",
+                disabled: busy(r, "assignee"),
+                loading: busy(r, "assignee")
+              }
+            )
+          ] }),
+          r.ticketKey && /* @__PURE__ */ jsx4(Button3, { size: "small", type: "link", onClick: () => onOpenTicket == null ? void 0 : onOpenTicket(r.ticketKey), children: r.ticketKey })
+        ] })
+      ] }, r.id);
+    }),
+    /* @__PURE__ */ jsx4(Text2, { type: "secondary", style: { fontSize: 12 }, children: "You are notified when a report changes state or gets a reply." })
+  ] });
+}
+
+// src/metadata.js
+import Bowser from "bowser";
+function browserInfo() {
+  try {
+    const p = Bowser.getParser(window.navigator.userAgent);
+    const b = p.getBrowser();
+    const os = p.getOS();
+    const platform = p.getPlatform();
+    return {
+      name: b.name || null,
+      version: b.version || null,
+      os: os.name || null,
+      osVersion: os.versionName || os.version || null,
+      platform: platform.type || null,
+      ua: window.navigator.userAgent.slice(0, 300)
+    };
+  } catch {
+    return { ua: window.navigator.userAgent.slice(0, 300) };
+  }
+}
+function isDesktop() {
+  try {
+    const type = Bowser.getParser(window.navigator.userAgent).getPlatform().type;
+    return !type || type === "desktop";
+  } catch {
+    return true;
+  }
+}
+function pageMetadata({ buildSha = "dev", getImpersonation } = {}) {
+  var _a, _b, _c;
+  let impersonating = null;
+  try {
+    impersonating = ((_a = getImpersonation == null ? void 0 : getImpersonation()) == null ? void 0 : _a.email) || null;
+  } catch {
+    impersonating = null;
+  }
+  return {
+    browser: browserInfo(),
+    viewport: {
+      width: window.innerWidth,
+      height: window.innerHeight,
+      dpr: window.devicePixelRatio || 1,
+      screen: `${((_b = window.screen) == null ? void 0 : _b.width) || 0}x${((_c = window.screen) == null ? void 0 : _c.height) || 0}`
+    },
+    language: window.navigator.language || null,
+    timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || null,
+    online: window.navigator.onLine,
+    buildSha: buildSha || "dev",
+    impersonating,
+    capturedAt: (/* @__PURE__ */ new Date()).toISOString()
+  };
+}
+
+// src/diagnostics.js
+var WIDGET_VERSION = "1.17.0";
+var REPORT_TOOL_KIND = "report-tool";
+var REPORT_TOOL_PREFIX = "Report tool: ";
+var MAX_TEXT2 = 280;
+var MAX_STACK = 2e3;
+function clipText(v, max = MAX_TEXT2) {
+  if (v == null) return null;
+  const s = String(v).trim();
+  if (!s) return null;
+  return s.length > max ? `${s.slice(0, max)}\u2026 (+${s.length - max} chars)` : s;
+}
+function errorRecord(stage, e) {
+  var _a;
+  if (!e) return null;
+  return {
+    stage: stage || null,
+    message: clipText((_a = e.message) != null ? _a : e, 600),
+    stack: typeof e.stack === "string" ? e.stack.slice(0, MAX_STACK) : null
+  };
+}
+function buildDiagnostics({
+  state: state2,
+  progress,
+  lastError,
+  failedAttachments,
+  browser,
+  viewport,
+  form = {},
+  now = /* @__PURE__ */ new Date()
+} = {}) {
+  var _a, _b, _c;
+  const f = form;
+  return {
+    widgetVersion: WIDGET_VERSION,
+    state: state2 || "unknown",
+    progress: progress || null,
+    lastError: lastError || null,
+    form: {
+      kind: f.kind || null,
+      severity: f.kind === "bug" ? f.severity || null : null,
+      summary: clipText(f.summary),
+      expected: clipText(f.expected),
+      steps: clipText(f.steps),
+      transcript: null,
+      // voice text is in summary; the key stays
+      screenshot: f.shot ? { method: f.shot.method || null, annotated: Boolean(f.shot.annotated) } : null,
+      voiceNote: f.voice ? { durationMs: (_a = f.voice.durationMs) != null ? _a : null, mimeType: f.voice.mimeType || null } : null,
+      screenRecording: f.screen ? { durationMs: (_b = f.screen.durationMs) != null ? _b : null, mimeType: f.screen.mimeType || null } : null,
+      files: (f.files || []).map((x) => {
+        var _a2;
+        return { name: x.name, type: x.type || null, size: (_a2 = x.size) != null ? _a2 : null };
+      }),
+      element: ((_c = f.element) == null ? void 0 : _c.selector) || null
+    },
+    failedAttachments: (failedAttachments || []).map((a) => ({ name: a.name, error: clipText(a.error, 300) })),
+    browser: browser || null,
+    viewport: viewport || null,
+    capturedAt: now.toISOString()
+  };
+}
+function buildReportToolPayload({ text, diagnostics, pageUrl = null, route = null, context = {} }) {
+  const said = String(text || "").trim();
+  return {
+    kind: REPORT_TOOL_KIND,
+    severity: null,
+    summary: `${REPORT_TOOL_PREFIX}${said || "(no description, see diagnostics)"}`.slice(0, 2e4),
+    expected: null,
+    steps: null,
+    transcript: null,
+    transcriptSource: null,
+    pageUrl,
+    route,
+    // Inside context (not top level): both adapters and the KIDS server keep
+    // `context` as-is, while unknown top-level fields are dropped.
+    context: { ...context, diagnostics }
+  };
+}
 
 // src/FeedbackModal.jsx
 import { Fragment as Fragment2, jsx as jsx5, jsxs as jsxs4 } from "react/jsx-runtime";
@@ -2448,7 +2507,7 @@ function FeedbackModal({ open, onClose, prefill, onOpenTicket, hidden, setHidden
   const [annotateTarget, setAnnotateTarget] = useState4(null);
   const [capturing, setCapturing] = useState4(false);
   const [pins, setPins] = useState4([]);
-  const pinBase = useRef5(null);
+  const pinBase = useRef4(null);
   const picked = pins.length ? { description: pins[0].element } : null;
   const [voice, setVoice] = useState4(null);
   const [screen, setScreen] = useState4(null);
@@ -2460,22 +2519,42 @@ function FeedbackModal({ open, onClose, prefill, onOpenTicket, hidden, setHidden
   const [lastError, setLastError] = useState4(null);
   const [failedUploads, setFailedUploads] = useState4([]);
   const [problem, setProblem] = useState4(null);
-  const autoShotDone = useRef5(false);
-  const copyRef = useRef5(null);
-  const pickRef = useRef5(null);
-  const refocusPick = useRef5(false);
-  const pickAbort = useRef5(null);
-  const locksBeforeOpen = useRef5(null);
+  const autoShotDone = useRef4(false);
+  const copyRef = useRef4(null);
+  const pickRef = useRef4(null);
+  const refocusPick = useRef4(false);
+  const pickAbort = useRef4(null);
+  const locksBeforeOpen = useRef4(null);
   if (!open) locksBeforeOpen.current = null;
   else if (!locksBeforeOpen.current) locksBeforeOpen.current = scrollLockKeys();
   const noteError = (stage, e) => setLastError(errorRecord(stage, e));
-  const summaryRef = useRef5(summary);
+  const summaryRef = useRef4(summary);
   summaryRef.current = summary;
-  const voiceRun = useRef5(null);
+  const voiceRun = useRef4(null);
   if (!voiceRun.current) voiceRun.current = createVoiceRun();
   const [voiceStatus, setVoiceStatus] = useState4({ transcribing: null, note: null });
+  const upload = useRef4(null);
+  const endVoice = () => {
+    var _a2;
+    (_a2 = upload.current) == null ? void 0 : _a2.abort();
+    voiceRun.current.clear();
+    setVoiceStatus({ transcribing: null, note: null });
+  };
+  useEffect6(() => () => {
+    var _a2;
+    return (_a2 = upload.current) == null ? void 0 : _a2.abort();
+  }, []);
   const voiceSession = {
-    next: voiceRun.current.next,
+    next: () => {
+      var _a2;
+      (_a2 = upload.current) == null ? void 0 : _a2.abort();
+      upload.current = new AbortController();
+      return voiceRun.current.next();
+    },
+    signal: () => {
+      var _a2;
+      return (_a2 = upload.current) == null ? void 0 : _a2.signal;
+    },
     isCurrent: voiceRun.current.isCurrent,
     addTranscript: (id, text) => {
       const r = voiceRun.current.add(summaryRef.current, id, text);
@@ -2489,12 +2568,15 @@ function FeedbackModal({ open, onClose, prefill, onOpenTicket, hidden, setHidden
     setStatus: setVoiceStatus
   };
   const screenRec = useMediaRecorder({ kind: "screen", maxMs: 2 * 60 * 1e3 });
+  const [voiceBusy, setVoiceBusy] = useState4(false);
+  const voiceRec = useRef4(null);
+  const recordingNow = voiceBusy || screenRec.status !== "idle";
   const closeAnnotator = () => {
     if ((annotateTarget == null ? void 0 : annotateTarget.kind) === "file") URL.revokeObjectURL(annotateTarget.url);
     setAnnotateTarget(null);
   };
   const annotateFile = (index, file) => setAnnotateTarget({ kind: "file", index, file, url: URL.createObjectURL(file) });
-  const lastTargetRef = useRef5(null);
+  const lastTargetRef = useRef4(null);
   if (annotateTarget) lastTargetRef.current = annotateTarget;
   const shownTarget = annotateTarget || lastTargetRef.current;
   useEffect6(() => () => {
@@ -2503,7 +2585,7 @@ function FeedbackModal({ open, onClose, prefill, onOpenTicket, hidden, setHidden
   }, []);
   useEffect6(() => {
     if (!open) return;
-    transport.fetchFeedbackConfig().then(setConfig).catch(() => setConfig({ transcription: { available: false } }));
+    transport.fetchFeedbackConfig().then(setConfig).catch(() => setConfig({}));
   }, [open]);
   useEffect6(() => {
     if (!open || !prefill) return;
@@ -2543,6 +2625,10 @@ function FeedbackModal({ open, onClose, prefill, onOpenTicket, hidden, setHidden
   }, [open]);
   useEffect6(() => {
     if (!screenRec.result) return;
+    if (!open) {
+      screenRec.reset();
+      return;
+    }
     const { blob, mimeType, durationMs } = screenRec.result;
     setScreen({ blob, mimeType, durationMs, filename: `screen-recording.${extensionFor(mimeType)}` });
     screenRec.reset();
@@ -2579,8 +2665,7 @@ function FeedbackModal({ open, onClose, prefill, onOpenTicket, hidden, setHidden
     setLastError(null);
     setFailedUploads([]);
     setProblem(null);
-    voiceRun.current.clear();
-    setVoiceStatus({ transcribing: null, note: null });
+    endVoice();
     autoShotDone.current = false;
   }, [shot]);
   const handleClose = () => {
@@ -2588,9 +2673,15 @@ function FeedbackModal({ open, onClose, prefill, onOpenTicket, hidden, setHidden
     onClose();
   };
   useEffect6(() => {
+    var _a2, _b;
     if (open) return;
-    voiceRun.current.clear();
-    setVoiceStatus({ transcribing: null, note: null });
+    endVoice();
+    (_a2 = voiceRec.current) == null ? void 0 : _a2.cancel();
+    (_b = voiceRec.current) == null ? void 0 : _b.reset();
+    if (screenRec.status !== "idle") {
+      screenRec.cancel();
+      setHidden(false);
+    }
   }, [open]);
   const retakeExact = async () => {
     endPendingPick();
@@ -2714,7 +2805,7 @@ function FeedbackModal({ open, onClose, prefill, onOpenTicket, hidden, setHidden
     }
   };
   const context = useMemo2(() => open ? { ...meta(), ...snapshotContext() } : null, [open, done]);
-  const canSubmit = (summary.trim().length > 0 || pins.length > 0) && !submitting;
+  const canSubmit = (summary.trim().length > 0 || pins.length > 0) && !submitting && !recordingNow;
   const submit = async () => {
     if (!canSubmit) return;
     setSubmitting(true);
@@ -2824,8 +2915,8 @@ function FeedbackModal({ open, onClose, prefill, onOpenTicket, hidden, setHidden
     }
     navigator.clipboard.writeText(problem.copyText).then(() => message2.success("Copied the report and diagnostics."), fallback);
   };
-  const problemLink = /* @__PURE__ */ jsx5("button", { type: "button", className: "kf-link", onClick: openProblem, children: "Problem with this form?" });
-  const transcriptionAvailable = Boolean((_a = config == null ? void 0 : config.transcription) == null ? void 0 : _a.available);
+  const problemLink = /* @__PURE__ */ jsx5("button", { type: "button", className: "kf-link", onClick: openProblem, disabled: recordingNow, children: "Problem with this form?" });
+  const transcriptionAvailable = (_a = config == null ? void 0 : config.transcription) == null ? void 0 : _a.available;
   const desktop = isDesktop();
   const includedPopover = /* @__PURE__ */ jsxs4("div", { className: "kf-context", style: { maxWidth: "min(420px, calc(100vw - 32px))" }, children: [
     /* @__PURE__ */ jsx5(Text3, { type: "secondary", style: { fontSize: 13 }, children: "Sent with the report so the developer can reproduce it. Nothing you type elsewhere, no passwords." }),
@@ -2891,7 +2982,7 @@ function FeedbackModal({ open, onClose, prefill, onOpenTicket, hidden, setHidden
         maxLength: SUMMARY_MAX_LENGTH
       }
     ) }),
-    /* @__PURE__ */ jsx5(VoicePanel, { open, value: voice, onChange: setVoice, session: voiceSession, transcriptionAvailable }),
+    /* @__PURE__ */ jsx5(VoicePanel, { value: voice, onChange: setVoice, session: voiceSession, transcriptionAvailable, onBusy: setVoiceBusy, recorderRef: voiceRec, disabled: submitting }),
     kind === "bug" && /* @__PURE__ */ jsxs4("div", { children: [
       /* @__PURE__ */ jsx5("div", { className: "kf-section-label", children: "How bad is it?" }),
       /* @__PURE__ */ jsx5("div", { className: "kf-chips", children: SEVERITIES.map((s) => /* @__PURE__ */ jsx5(Chip, { active: severity === s.key, cls: s.key, onClick: () => setSeverity(s.key), children: s.label }, s.key)) })
@@ -2924,7 +3015,7 @@ function FeedbackModal({ open, onClose, prefill, onOpenTicket, hidden, setHidden
           /* @__PURE__ */ jsx5("img", { src: shot.url, alt: "Screenshot of the page" }),
           /* @__PURE__ */ jsxs4("div", { className: "kf-shot-actions", children: [
             /* @__PURE__ */ jsx5(Tooltip2, { title: "Draw on it", children: /* @__PURE__ */ jsx5(Button4, { size: "small", icon: /* @__PURE__ */ jsx5(EditOutlined, {}), onClick: () => setAnnotateTarget({ kind: "shot" }), children: "Annotate" }) }),
-            desktop && supportsExactCapture() && /* @__PURE__ */ jsx5(Tooltip2, { title: "Retake with exact pixels (asks to share this tab)", children: /* @__PURE__ */ jsx5(Button4, { size: "small", icon: /* @__PURE__ */ jsx5(ReloadOutlined, {}), onClick: retakeExact, children: "Retake" }) }),
+            desktop && supportsExactCapture() && /* @__PURE__ */ jsx5(Tooltip2, { title: "Retake with exact pixels (asks to share this tab)", children: /* @__PURE__ */ jsx5(Button4, { size: "small", icon: /* @__PURE__ */ jsx5(ReloadOutlined2, {}), onClick: retakeExact, children: "Retake" }) }),
             /* @__PURE__ */ jsx5(Tooltip2, { title: "Remove", children: /* @__PURE__ */ jsx5(Button4, { size: "small", danger: true, icon: /* @__PURE__ */ jsx5(DeleteOutlined3, {}), onClick: () => {
               endPendingPick();
               URL.revokeObjectURL(shot.url);
@@ -2948,7 +3039,7 @@ function FeedbackModal({ open, onClose, prefill, onOpenTicket, hidden, setHidden
           " Recording & files"
         ] }) }),
         /* @__PURE__ */ jsxs4(Space2, { wrap: true, children: [
-          desktop && supportsExactCapture() && !screen && /* @__PURE__ */ jsx5(Button4, { size: "small", icon: /* @__PURE__ */ jsx5(VideoCameraOutlined, {}), loading: screenRec.status === "requesting", onClick: startScreenRecording, children: "Record screen" }),
+          desktop && supportsExactCapture() && !screen && /* @__PURE__ */ jsx5(Button4, { size: "small", icon: /* @__PURE__ */ jsx5(VideoCameraOutlined, {}), loading: screenRec.status === "requesting", disabled: submitting || voiceBusy, onClick: startScreenRecording, children: "Record screen" }),
           /* @__PURE__ */ jsx5(Upload, { multiple: true, showUploadList: false, beforeUpload: (f, list) => {
             if (!list.length || f === list[0]) addFiles(list.length ? list : [f]);
             return false;
@@ -3004,6 +3095,7 @@ function FeedbackModal({ open, onClose, prefill, onOpenTicket, hidden, setHidden
         " ",
         progress
       ] }),
+      voiceBusy && /* @__PURE__ */ jsx5(Text3, { type: "secondary", style: { fontSize: 12 }, children: "Stop the recording to send." }),
       /* @__PURE__ */ jsx5(Button4, { onClick: handleClose, disabled: submitting, children: "Cancel" }),
       /* @__PURE__ */ jsx5(Button4, { type: "primary", onClick: submit, disabled: !canSubmit, loading: submitting, children: "Send report" })
     ] })
@@ -3094,7 +3186,7 @@ function FeedbackModal({ open, onClose, prefill, onOpenTicket, hidden, setHidden
                   size: "small",
                   activeKey: tab,
                   onChange: setTab,
-                  items: [{ key: "new", label: "New report" }, { key: "mine", label: "My reports" }],
+                  items: [{ key: "new", label: "New report" }, { key: "mine", label: "My reports", disabled: recordingNow }],
                   style: { marginBottom: -16 }
                 }
               ),
@@ -3220,7 +3312,7 @@ function FeedbackWidget({ onOpenTicket, hideButton = false, config }) {
   const [hidden, setHidden] = useState5(false);
   const [prefill, setPrefill] = useState5(null);
   const [mounted, setMounted] = useState5(false);
-  const rootRef = useRef6(null);
+  const rootRef = useRef5(null);
   const pos = useAvoidOverlays(rootRef);
   useEffect7(() => {
     setMounted(true);

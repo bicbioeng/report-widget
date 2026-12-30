@@ -212,7 +212,8 @@
 .kf-picker-cancel:hover { background: rgba(255, 255, 255, .22); }
 .kf-picker-cancel:focus-visible { outline: 2px solid var(--kf-lime); outline-offset: 2px; }
 
-.kf-voice { display: flex; align-items: center; gap: 10px; }
+.kf-voice { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.kf-voice > span { white-space: nowrap; }
 .kf-level { flex: 1; height: 6px; border-radius: 999px; background: var(--kf-hairline); overflow: hidden; }
 .kf-level > i { display: block; height: 100%; border-radius: 999px; background: linear-gradient(90deg, var(--kf-accent), var(--kf-lime)); transition: width .08s linear; }
 .kf-caption { font-size: 12.5px; color: var(--kf-muted); font-style: italic; min-height: 18px; }
@@ -235,6 +236,7 @@
 .kf-sep { margin: 0 6px; color: var(--kf-faint); }
 .kf-link { border: none; background: none; padding: 0; font: inherit; font-size: 12.5px; color: var(--kf-muted); text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
 .kf-link:hover { color: var(--kf-accent); }
+.kf-link:disabled { opacity: 0.5; cursor: default; }
 .kf-copy { box-sizing: border-box; width: 100%; min-height: 140px; font: 11.5px ui-monospace, monospace; border: 1px solid var(--kf-hairline); border-radius: 14px; padding: 10px; resize: vertical; background: var(--kf-glass-strong); color: var(--kf-ink); }
 
 .kf-success { padding: 40px 24px; text-align: center; display: grid; gap: 10px; justify-items: center; animation: kf-rise .45s var(--kf-ease) both; }

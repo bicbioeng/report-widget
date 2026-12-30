@@ -112,7 +112,7 @@ fetchFeedbackConfig(): Promise<{ project?: { name }, transcription?: { available
 submitFeedback(payload): Promise<{ id, ticketKey: string | null }>   // throw on failure, show your own error UI
 uploadFeedbackFile(ticketKey: string | null, file: File): Promise<unknown>
 finalizeFeedback(id): Promise<unknown>
-transcribeAudio(blob, { filename, language }): Promise<{ text, provider } | { unavailable: true }>
+transcribeAudio(blob, { filename, language, signal? }): Promise<{ text, provider } | { unavailable: true }>
 fetchMyFeedback(): Promise<{ items: MyReport[] }>
 ```
 

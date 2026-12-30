@@ -32,7 +32,9 @@ export function supportsSpeech() {
 
 /**
  * useMediaRecorder({ kind: 'audio' | 'screen', maxMs, onLevel })
- * → { status, start, stop, elapsedMs, error, result }
+ * → { status, start, stop, cancel, reset, elapsedMs, error, result }
+ * stop() ends the recording and gives a result; cancel() ends everything,
+ * a pending permission included, and gives none.
  * result: { blob, mimeType, durationMs, captions? }
  */
 export function useMediaRecorder({ kind = 'audio', maxMs = 5 * 60 * 1000, captions = false } = {}) {
@@ -45,7 +47,6 @@ export function useMediaRecorder({ kind = 'audio', maxMs = 5 * 60 * 1000, captio
 
   const recorderRef = useRef(null);
   const streamRef = useRef(null);
-  const chunksRef = useRef([]);
   const startedAtRef = useRef(0);
   const timerRef = useRef(null);
   const speechRef = useRef(null);
@@ -62,22 +63,34 @@ export function useMediaRecorder({ kind = 'audio', maxMs = 5 * 60 * 1000, captio
     recorderRef.current = null;
   }, []);
 
-  useEffect(() => cleanup, [cleanup]);
+  // Read at once, where `status` waits for a render: a second start is refused until the first is over.
+  const statusRef = useRef('idle');
+  const go = useCallback((s) => { statusRef.current = s; setStatus(s); }, []);
+  // The start that may still do something. A cancelled one, or one whose component is gone, may not.
+  const runRef = useRef(0);
+  const cancel = useCallback(() => { runRef.current += 1; cleanup(); go('idle'); }, [cleanup, go]);
+
+  useEffect(() => cancel, [cancel]);
 
   const stop = useCallback(() => {
     const rec = recorderRef.current;
     if (!rec || rec.state === 'inactive') return;
-    setStatus('processing');
+    go('processing');
     rec.stop();
-  }, []);
+  }, [go]);
 
   const start = useCallback(async () => {
+    if (statusRef.current !== 'idle') return;
+    runRef.current += 1;
+    const run = runRef.current;
+    const gone = () => run !== runRef.current;
+    const chunks = [];
+    let failed = null;
     setError(null);
     setResult(null);
     setLiveCaption('');
     finalCaptionRef.current = '';
-    chunksRef.current = [];
-    setStatus('requesting');
+    go('requesting');
     try {
       let stream;
       if (kind === 'screen') {
@@ -91,6 +104,7 @@ export function useMediaRecorder({ kind = 'audio', maxMs = 5 * 60 * 1000, captio
       } else {
         stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
       }
+      if (gone()) { stream.getTracks().forEach((t) => t.stop()); return; }
       streamRef.current = stream;
       const mimeType = pickMime(kind === 'screen' ? VIDEO_MIMES : AUDIO_MIMES) || undefined;
       const rec = new MediaRecorder(stream, {
@@ -98,26 +112,34 @@ export function useMediaRecorder({ kind = 'audio', maxMs = 5 * 60 * 1000, captio
         ...(kind === 'screen' ? { videoBitsPerSecond: 1_000_000 } : { audioBitsPerSecond: 64_000 }),
       });
       recorderRef.current = rec;
-      rec.ondataavailable = (e) => { if (e.data && e.data.size) chunksRef.current.push(e.data); };
+      rec.ondataavailable = (e) => { if (e.data && e.data.size) chunks.push(e.data); };
       rec.onstop = () => {
+        if (gone()) return;
         const durationMs = Date.now() - startedAtRef.current;
         const type = rec.mimeType || mimeType || (kind === 'screen' ? 'video/webm' : 'audio/webm');
-        const blob = new Blob(chunksRef.current, { type });
+        const blob = new Blob(chunks, { type });
         cleanup();
-        setStatus('idle');
+        go('idle');
         if (!blob.size) {
-          setError('The recording came out empty. Try again.');
+          setError(failed ? `The recording failed: ${failed}` : 'The recording came out empty. Try again.');
           return;
         }
+        if (failed) setError(`The recording stopped early: ${failed} What was recorded is kept.`);
         setResult({ blob, mimeType: type, durationMs, captions: finalCaptionRef.current.trim() || null });
       };
-      rec.onerror = (e) => { setError(e.error?.message || 'Recording failed.'); cleanup(); setStatus('idle'); };
+      // The browser still hands over what it has, and then calls onstop.
+      rec.onerror = (e) => {
+        if (gone()) return;
+        failed = `${(e.error?.message || 'the recorder failed').replace(/\.?\s*$/, '')}.`;
+        go('processing');
+        if (rec.state !== 'inactive') rec.stop();
+      };
       // Screen share ends from the browser's own "Stop sharing" too.
       stream.getVideoTracks().forEach((t) => { t.onended = () => stop(); });
 
       startedAtRef.current = Date.now();
       rec.start(1000);
-      setStatus('recording');
+      go('recording');
       setElapsedMs(0);
       timerRef.current = setInterval(() => {
         const ms = Date.now() - startedAtRef.current;
@@ -172,18 +194,19 @@ export function useMediaRecorder({ kind = 'audio', maxMs = 5 * 60 * 1000, captio
         }
       }
     } catch (err) {
-      cleanup();
-      setStatus('idle');
+      if (gone()) return;
+      cancel();
       const denied = err?.name === 'NotAllowedError' || err?.name === 'SecurityError';
       setError(denied
         ? (kind === 'screen' ? 'Screen recording was cancelled.' : 'Microphone access was denied. Allow it in the browser and try again.')
         : (err?.message || 'Could not start recording.'));
     }
-  }, [kind, maxMs, captions, cleanup, stop]);
+  }, [kind, maxMs, captions, cleanup, cancel, go, stop]);
 
-  const reset = useCallback(() => { setResult(null); setError(null); setElapsedMs(0); setLiveCaption(''); }, []);
+  /** Forget the result and the error; `keep` is an error that should stay. */
+  const reset = useCallback((keep = null) => { setResult(null); setError(keep); setElapsedMs(0); setLiveCaption(''); }, []);
 
-  return { status, start, stop, reset, elapsedMs, error, result, liveCaption, level };
+  return { status, start, stop, cancel, reset, elapsedMs, error, result, liveCaption, level };
 }
 
 export function formatMs(ms) {

@@ -10,6 +10,8 @@
  *   myReports?,         // { canEdit?, members?: [{ id, name, email? }] } — staff Status/Assignee
  *                       // dropdowns in My reports; needs transport.updateFeedbackState /
  *                       // updateTicketAssignee. MyReports canEdit/members props override it.
+ *   liveCaptions?,      // default true: the voice part also runs the browser's speech recognition
+ *                       // (Chrome sends that audio to Google). false: only transport.transcribeAudio.
  * }
  */
 import React, { createContext, useContext, useEffect } from 'react';
@@ -29,5 +31,5 @@ export function useReportConfig() {
   if (!config?.transport) {
     throw new Error('@bicbioeng/report-widget: wrap the app in <ReportProvider config={{ transport }}> (or pass config to <FeedbackWidget>).');
   }
-  return { buildSha: 'dev', appName: 'KIDS', getImpersonation: null, ...config };
+  return { buildSha: 'dev', appName: 'KIDS', getImpersonation: null, liveCaptions: true, ...config };
 }

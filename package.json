@@ -1,6 +1,6 @@
 {
   "name": "@bicbioeng/report-widget",
-  "version": "1.16.0",
+  "version": "1.17.0",
   "description": "The KIDS in-app Report widget (bug / idea / question with screenshot, annotation, voice, screen recording and captured context) as a shared React package with pluggable transports.",
   "license": "UNLICENSED",
   "type": "module",
@@ -69,6 +69,7 @@
     "@ant-design/icons": "^5.6.1",
     "@types/react": "^18.3.31",
     "antd": "^5.29.3",
+    "jsdom": "^26.1.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "tsup": "^8.5.1",
