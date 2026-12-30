@@ -47,9 +47,18 @@ export default function VoicePanel({ value, onChange, session, transcriptionAvai
     const filename = `voice-note.${extensionFor(mimeType)}`;
     const added = Boolean(captions) && session.addTranscript(id, captions);
     onChange({ blob, mimeType, durationMs, filename, transcript: added ? captions : '', transcriptSource: added ? 'browser' : null });
-    rec.reset();
+    rec.reset(rec.error);
     transcribe(id, { blob, filename, captions });
   }, [rec.result]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // The late answer of the earlier recording doesn't belong in this one. Its sound
+  // stays until this one is finished, and can be sent again if nothing comes of it.
+  const recording = rec.status === 'recording';
+  useEffect(() => {
+    if (!recording || !transcribing) return;
+    session.next();
+    session.setStatus({ transcribing: null, note: liveCaptions ? null : 'The earlier recording was not written out, because a new one was started. It is attached.' });
+  }, [recording]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const transcribe = async (id, { blob, filename, captions }) => {
     session.setStatus({ transcribing: id, note: null });
@@ -75,7 +84,6 @@ export default function VoicePanel({ value, onChange, session, transcriptionAvai
     return <Text type="secondary" style={{ fontSize: 12.5 }}>Voice notes need a browser with microphone recording.</Text>;
   }
 
-  const recording = rec.status === 'recording';
   const added = Boolean(value?.transcript) && !recording;
 
   return (

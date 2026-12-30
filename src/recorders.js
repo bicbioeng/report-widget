@@ -85,6 +85,7 @@ export function useMediaRecorder({ kind = 'audio', maxMs = 5 * 60 * 1000, captio
     const run = runRef.current;
     const gone = () => run !== runRef.current;
     const chunks = [];
+    let failed = null;
     setError(null);
     setResult(null);
     setLiveCaption('');
@@ -120,12 +121,19 @@ export function useMediaRecorder({ kind = 'audio', maxMs = 5 * 60 * 1000, captio
         cleanup();
         go('idle');
         if (!blob.size) {
-          setError('The recording came out empty. Try again.');
+          setError(failed ? `The recording failed: ${failed}` : 'The recording came out empty. Try again.');
           return;
         }
+        if (failed) setError(`The recording stopped early: ${failed} What was recorded is kept.`);
         setResult({ blob, mimeType: type, durationMs, captions: finalCaptionRef.current.trim() || null });
       };
-      rec.onerror = (e) => { if (gone()) return; setError(e.error?.message || 'Recording failed.'); cancel(); };
+      // The browser still hands over what it has, and then calls onstop.
+      rec.onerror = (e) => {
+        if (gone()) return;
+        failed = `${(e.error?.message || 'the recorder failed').replace(/\.?\s*$/, '')}.`;
+        go('processing');
+        if (rec.state !== 'inactive') rec.stop();
+      };
       // Screen share ends from the browser's own "Stop sharing" too.
       stream.getVideoTracks().forEach((t) => { t.onended = () => stop(); });
 
@@ -195,7 +203,8 @@ export function useMediaRecorder({ kind = 'audio', maxMs = 5 * 60 * 1000, captio
     }
   }, [kind, maxMs, captions, cleanup, cancel, go, stop]);
 
-  const reset = useCallback(() => { setResult(null); setError(null); setElapsedMs(0); setLiveCaption(''); }, []);
+  /** Forget the result and the error; `keep` is an error that should stay. */
+  const reset = useCallback((keep = null) => { setResult(null); setError(keep); setElapsedMs(0); setLiveCaption(''); }, []);
 
   return { status, start, stop, cancel, reset, elapsedMs, error, result, liveCaption, level };
 }

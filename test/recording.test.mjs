@@ -186,6 +186,58 @@ test('sending, other tabs and the form report wait for a recording that is still
   assert.deepEqual(waits(), [false, false, false]);
 });
 
+test('a recorder that fails keeps what it already has, and says that it stopped early', async () => {
+  await mount();
+  await click(describe);
+  await act(async () => {
+    recorders[0].ondataavailable({ data: new Blob(['half']) });
+    recorders[0].onerror({ error: new Error('The device was unplugged.') });
+  });
+  assert.equal(recorders[0].state, 'inactive');
+  await act(async () => recorders[0].onstop());
+  assert.equal(await transport.sent[0].blob.text(), 'half');
+  assert.equal(mics[0].stopped, true);
+  assert.match(text(), /stopped early.*device was unplugged/);
+});
+
+test('a recorder that fails with nothing recorded gives its reason', async () => {
+  await mount();
+  await click(describe);
+  await act(async () => { recorders[0].onerror({ error: new Error('The device was unplugged.') }); recorders[0].onstop(); });
+  assert.match(text(), /The device was unplugged/);
+  assert.equal(transport.sent.length, 0);
+});
+
+test('a new recording drops the late answer of the earlier one, whose sound stays until the new one is finished', async () => {
+  await mount();
+  await click(describe);
+  await click(/^Stop/);
+  await act(async () => recorders[0].finish('first'));
+  await click(/Record again/);
+  assert.equal(transport.sent[0].signal.aborted, true);
+  await act(async () => transport.answers[0].resolve({ text: 'late words', provider: 'x' }));
+  await settle();
+  assert.ok(![...document.querySelectorAll('textarea')].some((t) => t.value.includes('late words')));
+  await click(/^Stop/);
+  await act(async () => recorders[1].finish('')); // nothing came out of the new one
+  assert.match(text(), /came out empty/);
+  assert.ok(button(/Download recording/));
+  await click(/Try again/);
+  assert.equal(transport.sent[1].blob, transport.sent[0].blob);
+});
+
+test('a refused new recording leaves the earlier upload alone', async () => {
+  await mount();
+  await click(describe);
+  await click(/^Stop/);
+  await act(async () => recorders[0].finish('first'));
+  ask = async () => { throw Object.assign(new Error('no'), { name: 'NotAllowedError' }); };
+  await click(/Record again/);
+  await act(async () => transport.answers[0].resolve({ text: 'wanted words', provider: 'x' }));
+  await settle();
+  assert.ok([...document.querySelectorAll('textarea')].some((t) => t.value.includes('wanted words')));
+});
+
 test('recording cannot start again until the last one has finished', async () => {
   let rec;
   const Hook = () => { rec = useMediaRecorder(); return null; };

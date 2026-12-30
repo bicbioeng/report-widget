@@ -666,6 +666,7 @@ function useMediaRecorder({ kind = "audio", maxMs = 5 * 60 * 1e3, captions = fal
     const run = runRef.current;
     const gone = () => run !== runRef.current;
     const chunks = [];
+    let failed = null;
     setError(null);
     setResult(null);
     setLiveCaption("");
@@ -706,16 +707,18 @@ function useMediaRecorder({ kind = "audio", maxMs = 5 * 60 * 1e3, captions = fal
         cleanup();
         go("idle");
         if (!blob.size) {
-          setError("The recording came out empty. Try again.");
+          setError(failed ? `The recording failed: ${failed}` : "The recording came out empty. Try again.");
           return;
         }
+        if (failed) setError(`The recording stopped early: ${failed} What was recorded is kept.`);
         setResult({ blob, mimeType: type, durationMs, captions: finalCaptionRef.current.trim() || null });
       };
       rec.onerror = (e) => {
         var _a;
         if (gone()) return;
-        setError(((_a = e.error) == null ? void 0 : _a.message) || "Recording failed.");
-        cancel();
+        failed = `${(((_a = e.error) == null ? void 0 : _a.message) || "the recorder failed").replace(/\.?\s*$/, "")}.`;
+        go("processing");
+        if (rec.state !== "inactive") rec.stop();
       };
       stream.getVideoTracks().forEach((t) => {
         t.onended = () => stop2();
@@ -792,9 +795,9 @@ function useMediaRecorder({ kind = "audio", maxMs = 5 * 60 * 1e3, captions = fal
       setError(denied ? kind === "screen" ? "Screen recording was cancelled." : "Microphone access was denied. Allow it in the browser and try again." : (err == null ? void 0 : err.message) || "Could not start recording.");
     }
   }, [kind, maxMs, captions, cleanup, cancel, go, stop2]);
-  const reset = useCallback2(() => {
+  const reset = useCallback2((keep = null) => {
     setResult(null);
-    setError(null);
+    setError(keep);
     setElapsedMs(0);
     setLiveCaption("");
   }, []);
@@ -1874,9 +1877,15 @@ function VoicePanel({ value, onChange, session, transcriptionAvailable, onBusy, 
     const filename = `voice-note.${extensionFor(mimeType)}`;
     const added2 = Boolean(captions) && session.addTranscript(id, captions);
     onChange({ blob, mimeType, durationMs, filename, transcript: added2 ? captions : "", transcriptSource: added2 ? "browser" : null });
-    rec.reset();
+    rec.reset(rec.error);
     transcribe(id, { blob, filename, captions });
   }, [rec.result]);
+  const recording = rec.status === "recording";
+  useEffect4(() => {
+    if (!recording || !transcribing) return;
+    session.next();
+    session.setStatus({ transcribing: null, note: liveCaptions ? null : "The earlier recording was not written out, because a new one was started. It is attached." });
+  }, [recording]);
   const transcribe = async (id, { blob, filename, captions }) => {
     session.setStatus({ transcribing: id, note: null });
     try {
@@ -1897,7 +1906,6 @@ function VoicePanel({ value, onChange, session, transcriptionAvailable, onBusy, 
   if (!supportsRecording()) {
     return /* @__PURE__ */ jsx3(Text, { type: "secondary", style: { fontSize: 12.5 }, children: "Voice notes need a browser with microphone recording." });
   }
-  const recording = rec.status === "recording";
   const added = Boolean(value == null ? void 0 : value.transcript) && !recording;
   return /* @__PURE__ */ jsxs2("div", { style: { display: "grid", gap: 8 }, children: [
     /* @__PURE__ */ jsxs2("div", { className: "kf-voice", children: [
