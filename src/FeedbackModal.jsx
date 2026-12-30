@@ -152,7 +152,7 @@ export default function FeedbackModal({ open, onClose, prefill, onOpenTicket, hi
 
   useEffect(() => {
     if (!open) return;
-    transport.fetchFeedbackConfig().then(setConfig).catch(() => setConfig({ transcription: { available: false } }));
+    transport.fetchFeedbackConfig().then(setConfig).catch(() => setConfig({}));
   }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Prefill from the crash screen / "report this error".
@@ -460,7 +460,8 @@ export default function FeedbackModal({ open, onClose, prefill, onOpenTicket, hi
 
   const problemLink = <button type="button" className="kf-link" onClick={openProblem}>Problem with this form?</button>;
 
-  const transcriptionAvailable = Boolean(config?.transcription?.available);
+  // undefined while loading or when it could not be read: not the same as "not set up".
+  const transcriptionAvailable = config?.transcription?.available;
   const desktop = isDesktop();
 
   const includedPopover = (

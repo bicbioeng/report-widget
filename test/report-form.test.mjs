@@ -2,7 +2,7 @@
 // Voice text in the main field, sent once (BICBIOENG-111). Runs against src, no DOM.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { pickOffer, feedbackPayload, mergeTranscript, createVoiceRun, trackSegment, SUMMARY_MAX_LENGTH } from '../src/reportForm.js';
+import { pickOffer, feedbackPayload, mergeTranscript, createVoiceRun, trackSegment, voiceNote, voiceHint, SUMMARY_MAX_LENGTH } from '../src/reportForm.js';
 import { createKidsTransport } from '../src/adapters/kids.js';
 import { createReadsGraphqlTransport } from '../src/adapters/reads-graphql.js';
 
@@ -295,4 +295,37 @@ test('dictated text is sent once, in summary; transcript stays null', async (t) 
   assert.match(description, /Save does nothing/);
   assert.doesNotMatch(description, /Voice note transcript/);
   assert.equal(description.split('\n\n```json')[0].match(/Save does nothing/g).length, 1, 'the human-readable part shows it once');
+});
+
+// ── What the voice part says when no words came back ────────────────────────
+test('with live captions on, the notes are the ones from before', () => {
+  const on = { liveCaptions: true };
+  assert.match(voiceNote({ ...on, captions: 'hi', out: { unavailable: true } }), /^Transcribed by your browser\./);
+  assert.match(voiceNote({ ...on, captions: null, out: { unavailable: true } }), /this browser has no speech recognition/);
+  assert.match(voiceNote({ ...on, captions: 'hi', error: new Error('down') }), /^Kept your browser's captions — down\./);
+  assert.match(voiceNote({ ...on, captions: null, error: new Error('down') }), /^Transcription failed: down\./);
+  assert.equal(voiceNote({ ...on, captions: null, out: { text: '' } }), null);
+});
+
+test('with live captions off, every way to get no words is said, and captions are never mentioned', () => {
+  const off = { liveCaptions: false, captions: null };
+  const unavailable = voiceNote({ ...off, out: { unavailable: true } });
+  assert.match(unavailable, /isn't set up.*An admin can set it up under AI Settings/);
+  const silent = voiceNote({ ...off, out: { text: '  ' } });
+  assert.match(silent, /No words were heard/);
+  const failed = voiceNote({ ...off, error: new Error('The credits are used up.') });
+  assert.match(failed, /The credits are used up\. The recording/);
+  for (const note of [unavailable, silent, failed]) {
+    assert.match(note, /recording is attached/);
+    assert.doesNotMatch(note, /caption|browser/i);
+  }
+  assert.equal(voiceNote({ ...off, out: { text: 'words' } }), null);
+});
+
+test('the hint before recording says when nothing will be written out', () => {
+  assert.match(voiceHint({ liveCaptions: false, available: false, speech: true }), /isn't set up.*AI Settings/);
+  assert.match(voiceHint({ liveCaptions: false, available: true, speech: true }), /written into the description/);
+  assert.equal(voiceHint({ liveCaptions: false, available: undefined, speech: true }), 'Say what happened — the recording is attached to the report.');
+  assert.match(voiceHint({ liveCaptions: true, available: false, speech: true }), /your browser writes it/);
+  assert.equal(voiceHint({ liveCaptions: true, available: false, speech: false }), 'Say what happened — the recording is attached to the report.');
 });

@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.17.0
+
+Additive. The payload contract and the transport interface are unchanged, and without the new setting the widget works as before.
+
+- **`config.liveCaptions`** (default `true`). With `false`, the voice part never starts the browser's speech recognition, which in Chrome sends the audio to Google: only `transport.transcribeAudio` turns the recording into text. While recording it shows the timer, the level and "Recording…".
+- With `liveCaptions: false`, a recording that gave no words stays attached, says why, and offers "Try again" (sends the same recording), "Record again" and "Download recording". When the server has no transcription, the form says so before anyone records.
+
 ## 1.16.0
 
 Additive. Payload contract 1.3; the transport interface is unchanged.

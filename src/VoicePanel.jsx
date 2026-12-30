@@ -1,21 +1,31 @@
 /**
- * "Describe it by voice" — record, see live captions, and the transcript goes
- * into the "What happened?" field through session.addTranscript.
+ * "Describe it by voice" — record, and the transcript goes into the "What
+ * happened?" field through session.addTranscript. With config.liveCaptions
+ * (the default) the browser's speech recognition also runs while recording;
+ * with it off, only the transport's transcription is used, and a recording
+ * that gave no words can be sent again or downloaded.
  */
 import React, { useEffect, useRef } from 'react';
 import { Button, Typography, Alert } from 'antd';
-import { AudioOutlined, StopOutlined, DeleteOutlined, LoadingOutlined } from '@ant-design/icons';
+import { AudioOutlined, StopOutlined, DeleteOutlined, LoadingOutlined, ReloadOutlined, DownloadOutlined } from '@ant-design/icons';
 import { useMediaRecorder, formatMs, supportsRecording, supportsSpeech, extensionFor } from './recorders';
 import { useReportConfig } from './ReportProvider';
+import { voiceNote, voiceHint } from './reportForm';
 
 const { Text } = Typography;
-const NEEDS_TEXT = ' Write a few words above so you can send it.';
+
+function download({ blob, filename }) {
+  const url = URL.createObjectURL(blob);
+  const a = Object.assign(document.createElement('a'), { href: url, download: filename });
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
 
 // session (from FeedbackModal) hands out recording ids, writes text into the
 // field and keeps the "Transcribing…" / note state, so all of it outlives this panel.
 export default function VoicePanel({ open = true, value, onChange, session, transcriptionAvailable }) {
-  const { transport } = useReportConfig();
-  const rec = useMediaRecorder({ kind: 'audio', captions: true, maxMs: 5 * 60 * 1000 });
+  const { transport, liveCaptions } = useReportConfig();
+  const rec = useMediaRecorder({ kind: 'audio', captions: liveCaptions, maxMs: 5 * 60 * 1000 });
   const { transcribing, note } = session.status;
   const setNote = (n) => session.setStatus((s) => ({ ...s, note: n }));
 
@@ -42,30 +52,28 @@ export default function VoicePanel({ open = true, value, onChange, session, tran
     const added = Boolean(captions) && session.addTranscript(id, captions);
     onChange({ blob, mimeType, durationMs, filename, transcript: added ? captions : '', transcriptSource: added ? 'browser' : null });
     rec.reset();
-    (async () => {
-      session.setStatus({ transcribing: id, note: null });
-      try {
-        const out = await transport.transcribeAudio(blob, { filename });
-        if (!session.isCurrent(id)) return;
-        if (out.unavailable) {
-          setNote(captions
-            ? 'Transcribed by your browser. An admin can add a transcription key under AI Settings for higher accuracy.'
-            : `No transcription is configured on the server and this browser has no speech recognition — the recording is attached as audio.${NEEDS_TEXT}`);
-        } else if (out.text) {
-          if (session.addTranscript(id, out.text)) onChange((prev) => ({ ...(prev || {}), transcript: out.text, transcriptSource: out.provider }));
-          setNote(null);
-        }
-      } catch (e) {
-        if (!session.isCurrent(id)) return;
-        setNote(captions
-          ? `Kept your browser's captions — ${e.message}. The recording is attached either way.`
-          : `Transcription failed: ${e.message}. The recording is still attached to the report.${NEEDS_TEXT}`);
-      } finally {
-        // An older request finishing must not clear the indicator of a newer one.
-        session.setStatus((s) => (s.transcribing === id ? { ...s, transcribing: null } : s));
-      }
-    })();
+    transcribe(id, { blob, filename, captions });
   }, [rec.result]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const transcribe = async (id, { blob, filename, captions }) => {
+    session.setStatus({ transcribing: id, note: null });
+    try {
+      const out = await transport.transcribeAudio(blob, { filename });
+      if (!session.isCurrent(id)) return;
+      if (!out.unavailable && out.text && session.addTranscript(id, out.text)) {
+        onChange((prev) => ({ ...(prev || {}), transcript: out.text, transcriptSource: out.provider }));
+      }
+      setNote(voiceNote({ liveCaptions, captions, out }));
+    } catch (error) {
+      if (!session.isCurrent(id)) return;
+      setNote(voiceNote({ liveCaptions, captions, error }));
+    } finally {
+      // An older request finishing must not clear the indicator of a newer one.
+      session.setStatus((s) => (s.transcribing === id ? { ...s, transcribing: null } : s));
+    }
+  };
+  // The same recording once more, under a new id so a late first answer is dropped.
+  const retry = () => transcribe(session.next(), value);
 
   if (!supportsRecording()) {
     return <Text type="secondary" style={{ fontSize: 12.5 }}>Voice notes need a browser with microphone recording.</Text>;
@@ -87,6 +95,7 @@ export default function VoicePanel({ open = true, value, onChange, session, tran
           </Button>
         )}
         {recording && <div className="kf-level"><i style={{ width: `${Math.round(rec.level * 100)}%` }} /></div>}
+        {recording && !liveCaptions && <Text type="secondary" style={{ fontSize: 12 }}>Recording…</Text>}
         {!recording && value && (
           <>
             <Text type="secondary" style={{ fontSize: 12 }}>{value.filename} · {formatMs(value.durationMs || 0)}</Text>
@@ -95,22 +104,36 @@ export default function VoicePanel({ open = true, value, onChange, session, tran
         )}
         {transcribing && <Text type="secondary" style={{ fontSize: 12 }}><LoadingOutlined /> Transcribing…</Text>}
       </div>
-      {recording && (
+      {recording && liveCaptions && (
         <div className="kf-caption">
           {rec.liveCaption || (supportsSpeech() ? 'Listening…' : 'Recording (live captions are not available in this browser).')}
         </div>
       )}
       {!recording && !value && (
         <Text type="secondary" style={{ fontSize: 12 }}>
-          {transcriptionAvailable
-            ? 'Say what happened — it is written into the description above and the recording is attached.'
-            : supportsSpeech()
-              ? 'Say what happened — your browser writes it into the description above and the recording is attached.'
-              : 'Say what happened — the recording is attached to the report.'}
+          {voiceHint({ liveCaptions, available: transcriptionAvailable, speech: supportsSpeech() })}
         </Text>
       )}
       {rec.error && <Alert type="warning" showIcon message={rec.error} style={{ borderRadius: 8 }} />}
-      {note && <Alert type="info" showIcon message={note} style={{ borderRadius: 8 }} />}
+      {note && (
+        <Alert
+          type={liveCaptions ? 'info' : 'warning'}
+          showIcon
+          style={{ borderRadius: 8 }}
+          message={liveCaptions ? note : (
+            <>
+              {note}
+              {/* "Record again" is the button above. */}
+              {value && !recording && (
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 8 }}>
+                  <Button size="small" icon={<ReloadOutlined />} onClick={retry}>Try again</Button>
+                  <Button size="small" icon={<DownloadOutlined />} onClick={() => download(value)}>Download recording</Button>
+                </div>
+              )}
+            </>
+          )}
+        />
+      )}
       {/* Always rendered so screen readers announce the line once it appears; no gap while empty. */}
       <div aria-live="polite" style={added ? undefined : { marginTop: -8 }}>
         {added && (

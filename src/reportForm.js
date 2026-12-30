@@ -160,3 +160,37 @@ export function feedbackPayload({ kind, severity, summary, expected, steps, voic
     context: { ...context, element: picked?.description || null, ...(pins.length ? { pins: pinPayload(pins) } : {}) },
   };
 }
+
+const NEEDS_TEXT = ' Write a few words above so you can send it.';
+
+/**
+ * What the voice part says once a transcription has come back, or null when
+ * the words are in the field. `out` is the transport's answer, `error` what it
+ * threw, `captions` the browser's own (only with liveCaptions on).
+ */
+export function voiceNote({ liveCaptions, captions, out, error }) {
+  if (!liveCaptions) {
+    if (error) return `Your words could not be written out. ${String(error.message || 'The transcription failed').replace(/\.?\s*$/, '.')} The recording is attached.${NEEDS_TEXT}`;
+    if (out?.unavailable) return `Voice transcription isn't set up. An admin can set it up under AI Settings. The recording is attached.${NEEDS_TEXT}`;
+    return out?.text?.trim() ? null : `No words were heard. The recording is attached.${NEEDS_TEXT}`;
+  }
+  if (error) {
+    return captions
+      ? `Kept your browser's captions — ${error.message}. The recording is attached either way.`
+      : `Transcription failed: ${error.message}. The recording is still attached to the report.${NEEDS_TEXT}`;
+  }
+  if (!out?.unavailable) return null;
+  return captions
+    ? 'Transcribed by your browser. An admin can add a transcription key under AI Settings for higher accuracy.'
+    : `No transcription is configured on the server and this browser has no speech recognition — the recording is attached as audio.${NEEDS_TEXT}`;
+}
+
+/** The line under the voice button before anything is recorded. `available` is undefined while unknown. */
+export function voiceHint({ liveCaptions, available, speech }) {
+  if (available) return 'Say what happened — it is written into the description above and the recording is attached.';
+  if (!liveCaptions && available === false) {
+    return "Voice transcription isn't set up, so your words won't be written out. The recording is still attached. An admin can set it up under AI Settings.";
+  }
+  if (liveCaptions && speech) return 'Say what happened — your browser writes it into the description above and the recording is attached.';
+  return 'Say what happened — the recording is attached to the report.';
+}

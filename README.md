@@ -44,6 +44,7 @@ const transport = createKidsTransport({ baseUrl: import.meta.env.VITE_REST_API_U
 - **Safe at import and on the server.** Nothing touches `window`, `document` or `navigator` at import time. The provider installs the context buffer in an effect; the call is idempotent.
 - **Next.js App Router.** The transport holds functions, so create it and the provider inside a `'use client'` file. Pass `usePathname()` to `RouteRecorder`. Import `styles.css` from `app/layout`. See `fixtures/next`.
 - **Crash screens.** An error boundary's crash screen may render outside the provider. Use `<FeedbackWidget hideButton config={config} />` there, and call `openFeedback({ kind: 'bug', summary, noAutoShot: true })`.
+- **Voice without the browser's speech recognition.** `config.liveCaptions: false` keeps recorded audio with your own transcription service: the browser's speech recognition (in Chrome, a Google service) is never started. Use it when the transport can transcribe. Default `true`.
 
 ### Transports
 

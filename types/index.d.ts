@@ -114,12 +114,18 @@ export interface ReportConfig {
   getImpersonation?: () => { email?: string | null } | null;
   /** Staff editing in My reports; MyReports props override it. */
   myReports?: { canEdit?: boolean; members?: ReportMember[] };
+  /**
+   * Default true: while a voice note is recorded, the browser's speech recognition also runs
+   * (Chrome sends that audio to Google). false: only transport.transcribeAudio is used, and a
+   * recording that gave no words can be sent again or downloaded.
+   */
+  liveCaptions?: boolean;
 }
 
 export interface ReportPrefill { kind?: ReportKind; summary?: string; severity?: ReportSeverity; noAutoShot?: boolean }
 
 export function ReportProvider(props: { config: ReportConfig; children?: ReactNode }): ReactElement;
-export function useReportConfig(): Required<Pick<ReportConfig, 'transport' | 'buildSha' | 'appName'>> & ReportConfig;
+export function useReportConfig(): Required<Pick<ReportConfig, 'transport' | 'buildSha' | 'appName' | 'liveCaptions'>> & ReportConfig;
 
 export function FeedbackWidget(props: { onOpenTicket?: (ticketKey: string) => void; hideButton?: boolean; config?: ReportConfig }): ReactElement;
 export function FeedbackModal(props: {
