@@ -97,7 +97,8 @@ export interface ReportTransport {
   submitFeedback(payload: ReportPayload): Promise<{ id: string | number; ticketKey: string | null; project?: unknown }>;
   uploadFeedbackFile(ticketKey: string | null, file: File): Promise<unknown>;
   finalizeFeedback(id: string | number): Promise<unknown>;
-  transcribeAudio(blob: Blob, opts?: { filename?: string; language?: string }): Promise<{ text?: string; provider?: string; unavailable?: boolean; error?: string }>;
+  /** `signal` cancels the upload, for example when the form closes. */
+  transcribeAudio(blob: Blob, opts?: { filename?: string; language?: string; signal?: AbortSignal }): Promise<{ text?: string; provider?: string; unavailable?: boolean; error?: string }>;
   fetchMyFeedback(): Promise<{ items: MyReport[] }>;
   /** Optional (staff editing in My reports). Must reject on failure and surface its own error UI. */
   updateFeedbackState?(id: string | number, state: string): Promise<unknown>;

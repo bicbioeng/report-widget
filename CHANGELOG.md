@@ -2,10 +2,15 @@
 
 ## 1.17.0
 
-Additive. The payload contract and the transport interface are unchanged, and without the new setting the widget works as before.
+Additive. The payload contract is unchanged, and without the new setting live captions work as before.
 
 - **`config.liveCaptions`** (default `true`). With `false`, the voice part never starts the browser's speech recognition, which in Chrome sends the audio to Google: only `transport.transcribeAudio` turns the recording into text. While recording it shows the timer, the level and "Recording…".
 - With `liveCaptions: false`, a recording that gave no words stays attached, says why, and offers "Try again" (sends the same recording), "Record again" and "Download recording". When the server has no transcription, the form says so before anyone records.
+- A recording belongs to the open form. Closing it stops the microphone and the screen recording, cancels the upload, and nothing from it lands in the next report. A permission granted after closing starts nothing.
+- "Record again" replaces the earlier recording only once the new one is finished.
+- Send, My reports and "Problem with this form?" wait while something is being recorded.
+- `useMediaRecorder` has `cancel()`, and `start()` does nothing until the last recording is finished.
+- `transport.transcribeAudio` gets an optional `signal`. The KIDS transport sends a recording once; it no longer repeats the upload by itself after a network failure.
 
 ## 1.16.0
 

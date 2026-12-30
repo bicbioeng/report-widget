@@ -122,8 +122,17 @@ export default function FeedbackModal({ open, onClose, prefill, onOpenTicket, hi
   const voiceRun = useRef(null);
   if (!voiceRun.current) voiceRun.current = createVoiceRun();
   const [voiceStatus, setVoiceStatus] = useState({ transcribing: null, note: null });
+  // One upload at a time: a newer recording, a delete or closing the form cancels it.
+  const upload = useRef(null);
+  const endVoice = () => {
+    upload.current?.abort();
+    voiceRun.current.clear();
+    setVoiceStatus({ transcribing: null, note: null });
+  };
+  useEffect(() => () => upload.current?.abort(), []);
   const voiceSession = {
-    next: voiceRun.current.next,
+    next: () => { upload.current?.abort(); upload.current = new AbortController(); return voiceRun.current.next(); },
+    signal: () => upload.current?.signal,
     isCurrent: voiceRun.current.isCurrent,
     addTranscript: (id, text) => {
       const r = voiceRun.current.add(summaryRef.current, id, text);
@@ -138,6 +147,10 @@ export default function FeedbackModal({ open, onClose, prefill, onOpenTicket, hi
   };
 
   const screenRec = useMediaRecorder({ kind: 'screen', maxMs: 2 * 60 * 1000 });
+  // Sending or leaving the form waits for a recording under way, or it would be left out.
+  const [voiceBusy, setVoiceBusy] = useState(false);
+  const voiceRec = useRef(null);
+  const recordingNow = voiceBusy || screenRec.status !== 'idle';
 
   const closeAnnotator = () => {
     if (annotateTarget?.kind === 'file') URL.revokeObjectURL(annotateTarget.url);
@@ -201,6 +214,7 @@ export default function FeedbackModal({ open, onClose, prefill, onOpenTicket, hi
   // Screen recording finished → keep it.
   useEffect(() => {
     if (!screenRec.result) return;
+    if (!open) { screenRec.reset(); return; }
     const { blob, mimeType, durationMs } = screenRec.result;
     setScreen({ blob, mimeType, durationMs, filename: `screen-recording.${extensionFor(mimeType)}` });
     screenRec.reset();
@@ -221,19 +235,21 @@ export default function FeedbackModal({ open, onClose, prefill, onOpenTicket, hi
     if (shot?.url) URL.revokeObjectURL(shot.url);
     setShot(null); setPins([]); pinBase.current = null; setVoice(null); setScreen(null); setFiles([]); setDone(null); setProgress('');
     setLastError(null); setFailedUploads([]); setProblem(null);
-    voiceRun.current.clear(); setVoiceStatus({ transcribing: null, note: null });
+    endVoice();
     autoShotDone.current = false;
   }, [shot]);
 
   const handleClose = () => { setProblem(null); onClose(); };
-  // Closing starts the next open clean. A pending transcription is dropped at
-  // once (it must not write into the hidden form); the rest is cleared in
+  // Closing starts the next open clean. A recording under way and a pending
+  // transcription are dropped at once (nothing may write into the hidden form); the rest is cleared in
   // afterClose, so the form does not empty while it fades out.
   useEffect(() => {
     if (open) return;
-    voiceRun.current.clear();
-    setVoiceStatus({ transcribing: null, note: null });
-  }, [open]);
+    endVoice();
+    voiceRec.current?.cancel();
+    voiceRec.current?.reset();
+    if (screenRec.status !== 'idle') { screenRec.cancel(); setHidden(false); }
+  }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const retakeExact = async () => {
     endPendingPick();
@@ -360,7 +376,7 @@ export default function FeedbackModal({ open, onClose, prefill, onOpenTicket, hi
 
   const context = useMemo(() => (open ? { ...meta(), ...snapshotContext() } : null), [open, done]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const canSubmit = (summary.trim().length > 0 || pins.length > 0) && !submitting;
+  const canSubmit = (summary.trim().length > 0 || pins.length > 0) && !submitting && !recordingNow;
 
   const submit = async () => {
     if (!canSubmit) return;
@@ -458,7 +474,7 @@ export default function FeedbackModal({ open, onClose, prefill, onOpenTicket, hi
     navigator.clipboard.writeText(problem.copyText).then(() => message.success('Copied the report and diagnostics.'), fallback);
   };
 
-  const problemLink = <button type="button" className="kf-link" onClick={openProblem}>Problem with this form?</button>;
+  const problemLink = <button type="button" className="kf-link" onClick={openProblem} disabled={recordingNow}>Problem with this form?</button>;
 
   // undefined while loading or when it could not be read: not the same as "not set up".
   const transcriptionAvailable = config?.transcription?.available;
@@ -538,7 +554,7 @@ export default function FeedbackModal({ open, onClose, prefill, onOpenTicket, hi
         />
       </div>
 
-      <VoicePanel open={open} value={voice} onChange={setVoice} session={voiceSession} transcriptionAvailable={transcriptionAvailable} />
+      <VoicePanel value={voice} onChange={setVoice} session={voiceSession} transcriptionAvailable={transcriptionAvailable} onBusy={setVoiceBusy} recorderRef={voiceRec} disabled={submitting} />
 
       {kind === 'bug' && (
         <div>
@@ -605,7 +621,7 @@ export default function FeedbackModal({ open, onClose, prefill, onOpenTicket, hi
           <div className="kf-card-title"><span><PaperClipOutlined /> Recording & files</span></div>
           <Space wrap>
             {desktop && supportsExactCapture() && !screen && (
-              <Button size="small" icon={<VideoCameraOutlined />} loading={screenRec.status === 'requesting'} onClick={startScreenRecording}>Record screen</Button>
+              <Button size="small" icon={<VideoCameraOutlined />} loading={screenRec.status === 'requesting'} disabled={submitting || voiceBusy} onClick={startScreenRecording}>Record screen</Button>
             )}
             <Upload multiple showUploadList={false} beforeUpload={(f, list) => { if (!list.length || f === list[0]) addFiles(list.length ? list : [f]); return false; }}>
               <Button size="small" icon={<PaperClipOutlined />}>Add files</Button>
@@ -657,6 +673,7 @@ export default function FeedbackModal({ open, onClose, prefill, onOpenTicket, hi
       </span>
       <Space>
         {progress && <Text type="secondary" style={{ fontSize: 12 }}><LoadingOutlined /> {progress}</Text>}
+        {voiceBusy && <Text type="secondary" style={{ fontSize: 12 }}>Stop the recording to send.</Text>}
         <Button onClick={handleClose} disabled={submitting}>Cancel</Button>
         <Button type="primary" onClick={submit} disabled={!canSubmit} loading={submitting}>Send report</Button>
       </Space>
@@ -747,7 +764,7 @@ export default function FeedbackModal({ open, onClose, prefill, onOpenTicket, hi
               size="small"
               activeKey={tab}
               onChange={setTab}
-              items={[{ key: 'new', label: 'New report' }, { key: 'mine', label: 'My reports' }]}
+              items={[{ key: 'new', label: 'New report' }, { key: 'mine', label: 'My reports', disabled: recordingNow }]}
               style={{ marginBottom: -16 }}
             />}
             <Button type="text" icon={<CloseOutlined />} onClick={handleClose} aria-label="Close" />

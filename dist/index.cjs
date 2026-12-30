@@ -654,7 +654,6 @@ function useMediaRecorder({ kind = "audio", maxMs = 5 * 60 * 1e3, captions = fal
   const [level, setLevel] = (0, import_react2.useState)(0);
   const recorderRef = (0, import_react2.useRef)(null);
   const streamRef = (0, import_react2.useRef)(null);
-  const chunksRef = (0, import_react2.useRef)([]);
   const startedAtRef = (0, import_react2.useRef)(0);
   const timerRef = (0, import_react2.useRef)(null);
   const speechRef = (0, import_react2.useRef)(null);
@@ -682,20 +681,35 @@ function useMediaRecorder({ kind = "audio", maxMs = 5 * 60 * 1e3, captions = fal
     }
     recorderRef.current = null;
   }, []);
-  (0, import_react2.useEffect)(() => cleanup, [cleanup]);
+  const statusRef = (0, import_react2.useRef)("idle");
+  const go = (0, import_react2.useCallback)((s) => {
+    statusRef.current = s;
+    setStatus(s);
+  }, []);
+  const runRef = (0, import_react2.useRef)(0);
+  const cancel = (0, import_react2.useCallback)(() => {
+    runRef.current += 1;
+    cleanup();
+    go("idle");
+  }, [cleanup, go]);
+  (0, import_react2.useEffect)(() => cancel, [cancel]);
   const stop2 = (0, import_react2.useCallback)(() => {
     const rec = recorderRef.current;
     if (!rec || rec.state === "inactive") return;
-    setStatus("processing");
+    go("processing");
     rec.stop();
-  }, []);
+  }, [go]);
   const start = (0, import_react2.useCallback)(async () => {
+    if (statusRef.current !== "idle") return;
+    runRef.current += 1;
+    const run = runRef.current;
+    const gone = () => run !== runRef.current;
+    const chunks = [];
     setError(null);
     setResult(null);
     setLiveCaption("");
     finalCaptionRef.current = "";
-    chunksRef.current = [];
-    setStatus("requesting");
+    go("requesting");
     try {
       let stream;
       if (kind === "screen") {
@@ -709,6 +723,10 @@ function useMediaRecorder({ kind = "audio", maxMs = 5 * 60 * 1e3, captions = fal
       } else {
         stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
       }
+      if (gone()) {
+        stream.getTracks().forEach((t) => t.stop());
+        return;
+      }
       streamRef.current = stream;
       const mimeType = pickMime(kind === "screen" ? VIDEO_MIMES : AUDIO_MIMES) || void 0;
       const rec = new MediaRecorder(stream, {
@@ -717,14 +735,15 @@ function useMediaRecorder({ kind = "audio", maxMs = 5 * 60 * 1e3, captions = fal
       });
       recorderRef.current = rec;
       rec.ondataavailable = (e) => {
-        if (e.data && e.data.size) chunksRef.current.push(e.data);
+        if (e.data && e.data.size) chunks.push(e.data);
       };
       rec.onstop = () => {
+        if (gone()) return;
         const durationMs = Date.now() - startedAtRef.current;
         const type = rec.mimeType || mimeType || (kind === "screen" ? "video/webm" : "audio/webm");
-        const blob = new Blob(chunksRef.current, { type });
+        const blob = new Blob(chunks, { type });
         cleanup();
-        setStatus("idle");
+        go("idle");
         if (!blob.size) {
           setError("The recording came out empty. Try again.");
           return;
@@ -733,16 +752,16 @@ function useMediaRecorder({ kind = "audio", maxMs = 5 * 60 * 1e3, captions = fal
       };
       rec.onerror = (e) => {
         var _a;
+        if (gone()) return;
         setError(((_a = e.error) == null ? void 0 : _a.message) || "Recording failed.");
-        cleanup();
-        setStatus("idle");
+        cancel();
       };
       stream.getVideoTracks().forEach((t) => {
         t.onended = () => stop2();
       });
       startedAtRef.current = Date.now();
       rec.start(1e3);
-      setStatus("recording");
+      go("recording");
       setElapsedMs(0);
       timerRef.current = setInterval(() => {
         const ms = Date.now() - startedAtRef.current;
@@ -806,19 +825,19 @@ function useMediaRecorder({ kind = "audio", maxMs = 5 * 60 * 1e3, captions = fal
         }
       }
     } catch (err) {
-      cleanup();
-      setStatus("idle");
+      if (gone()) return;
+      cancel();
       const denied = (err == null ? void 0 : err.name) === "NotAllowedError" || (err == null ? void 0 : err.name) === "SecurityError";
       setError(denied ? kind === "screen" ? "Screen recording was cancelled." : "Microphone access was denied. Allow it in the browser and try again." : (err == null ? void 0 : err.message) || "Could not start recording.");
     }
-  }, [kind, maxMs, captions, cleanup, stop2]);
+  }, [kind, maxMs, captions, cleanup, cancel, go, stop2]);
   const reset = (0, import_react2.useCallback)(() => {
     setResult(null);
     setError(null);
     setElapsedMs(0);
     setLiveCaption("");
   }, []);
-  return { status, start, stop: stop2, reset, elapsedMs, error, result, liveCaption, level };
+  return { status, start, stop: stop2, cancel, reset, elapsedMs, error, result, liveCaption, level };
 }
 function formatMs(ms) {
   const s = Math.floor(ms / 1e3);
@@ -1871,34 +1890,25 @@ function download({ blob, filename }) {
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 1e4);
 }
-function VoicePanel({ open = true, value, onChange, session, transcriptionAvailable }) {
+function VoicePanel({ value, onChange, session, transcriptionAvailable, onBusy, recorderRef, disabled }) {
   const { transport, liveCaptions } = useReportConfig();
   const rec = useMediaRecorder({ kind: "audio", captions: liveCaptions, maxMs: 5 * 60 * 1e3 });
   const { transcribing, note } = session.status;
   const setNote = (n) => session.setStatus((s) => ({ ...s, note: n }));
-  const recordingId = (0, import_react4.useRef)(null);
-  const start = () => {
-    recordingId.current = session.next();
-    session.setStatus({ transcribing: null, note: null });
-    rec.start();
-  };
   const remove = () => {
     session.next();
     session.setStatus({ transcribing: null, note: null });
     onChange(null);
   };
+  if (recorderRef) recorderRef.current = rec;
+  const busy = rec.status !== "idle";
   (0, import_react4.useEffect)(() => {
-    if (open) return;
-    if (rec.status === "recording") rec.stop();
-    else if (rec.status === "idle") rec.reset();
-  }, [open, rec.status]);
+    onBusy == null ? void 0 : onBusy(busy);
+    return () => onBusy == null ? void 0 : onBusy(false);
+  }, [busy]);
   (0, import_react4.useEffect)(() => {
     if (!rec.result) return;
-    const id = recordingId.current;
-    if (!open || id === null || !session.isCurrent(id)) {
-      rec.reset();
-      return;
-    }
+    const id = session.next();
     const { blob, mimeType, durationMs, captions } = rec.result;
     const filename = `voice-note.${extensionFor(mimeType)}`;
     const added2 = Boolean(captions) && session.addTranscript(id, captions);
@@ -1909,7 +1919,7 @@ function VoicePanel({ open = true, value, onChange, session, transcriptionAvaila
   const transcribe = async (id, { blob, filename, captions }) => {
     session.setStatus({ transcribing: id, note: null });
     try {
-      const out = await transport.transcribeAudio(blob, { filename });
+      const out = await transport.transcribeAudio(blob, { filename, signal: session.signal() });
       if (!session.isCurrent(id)) return;
       if (!out.unavailable && out.text && session.addTranscript(id, out.text)) {
         onChange((prev) => ({ ...prev || {}, transcript: out.text, transcriptSource: out.provider }));
@@ -1935,8 +1945,7 @@ function VoicePanel({ open = true, value, onChange, session, transcriptionAvaila
         formatMs(rec.elapsedMs)
       ] }) : (
         // Not disabled while transcribing: disabling the focused button drops focus to <body>.
-        // Recording again is safe — the session drops the older transcript.
-        /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(import_antd2.Button, { icon: /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(import_icons2.AudioOutlined, {}), loading: rec.status === "requesting", onClick: start, children: value ? "Record again" : "Describe it by voice" })
+        /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(import_antd2.Button, { icon: /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(import_icons2.AudioOutlined, {}), loading: busy, disabled, onClick: rec.start, children: value ? "Record again" : "Describe it by voice" })
       ),
       recording && /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("div", { className: "kf-level", children: /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("i", { style: { width: `${Math.round(rec.level * 100)}%` } }) }),
       recording && !liveCaptions && /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(Text, { type: "secondary", style: { fontSize: 12 }, children: "Recording\u2026" }),
@@ -1956,7 +1965,7 @@ function VoicePanel({ open = true, value, onChange, session, transcriptionAvaila
     recording && liveCaptions && /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("div", { className: "kf-caption", children: rec.liveCaption || (supportsSpeech() ? "Listening\u2026" : "Recording (live captions are not available in this browser).") }),
     !recording && !value && /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(Text, { type: "secondary", style: { fontSize: 12 }, children: voiceHint({ liveCaptions, available: transcriptionAvailable, speech: supportsSpeech() }) }),
     rec.error && /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(import_antd2.Alert, { type: "warning", showIcon: true, message: rec.error, style: { borderRadius: 8 } }),
-    note && /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
+    note && !recording && /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
       import_antd2.Alert,
       {
         type: liveCaptions ? "info" : "warning",
@@ -1964,7 +1973,7 @@ function VoicePanel({ open = true, value, onChange, session, transcriptionAvaila
         style: { borderRadius: 8 },
         message: liveCaptions ? note : /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)(import_jsx_runtime3.Fragment, { children: [
           note,
-          value && !recording && /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("div", { style: { display: "flex", flexWrap: "wrap", gap: 8, marginTop: 8 }, children: [
+          value && /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("div", { style: { display: "flex", flexWrap: "wrap", gap: 8, marginTop: 8 }, children: [
             /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(import_antd2.Button, { size: "small", icon: /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(import_icons2.ReloadOutlined, {}), onClick: retry, children: "Try again" }),
             /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(import_antd2.Button, { size: "small", icon: /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(import_icons2.DownloadOutlined, {}), onClick: () => download(value), children: "Download recording" })
           ] })
@@ -2555,8 +2564,28 @@ function FeedbackModal({ open, onClose, prefill, onOpenTicket, hidden, setHidden
   const voiceRun = (0, import_react6.useRef)(null);
   if (!voiceRun.current) voiceRun.current = createVoiceRun();
   const [voiceStatus, setVoiceStatus] = (0, import_react6.useState)({ transcribing: null, note: null });
+  const upload = (0, import_react6.useRef)(null);
+  const endVoice = () => {
+    var _a2;
+    (_a2 = upload.current) == null ? void 0 : _a2.abort();
+    voiceRun.current.clear();
+    setVoiceStatus({ transcribing: null, note: null });
+  };
+  (0, import_react6.useEffect)(() => () => {
+    var _a2;
+    return (_a2 = upload.current) == null ? void 0 : _a2.abort();
+  }, []);
   const voiceSession = {
-    next: voiceRun.current.next,
+    next: () => {
+      var _a2;
+      (_a2 = upload.current) == null ? void 0 : _a2.abort();
+      upload.current = new AbortController();
+      return voiceRun.current.next();
+    },
+    signal: () => {
+      var _a2;
+      return (_a2 = upload.current) == null ? void 0 : _a2.signal;
+    },
     isCurrent: voiceRun.current.isCurrent,
     addTranscript: (id, text) => {
       const r = voiceRun.current.add(summaryRef.current, id, text);
@@ -2570,6 +2599,9 @@ function FeedbackModal({ open, onClose, prefill, onOpenTicket, hidden, setHidden
     setStatus: setVoiceStatus
   };
   const screenRec = useMediaRecorder({ kind: "screen", maxMs: 2 * 60 * 1e3 });
+  const [voiceBusy, setVoiceBusy] = (0, import_react6.useState)(false);
+  const voiceRec = (0, import_react6.useRef)(null);
+  const recordingNow = voiceBusy || screenRec.status !== "idle";
   const closeAnnotator = () => {
     if ((annotateTarget == null ? void 0 : annotateTarget.kind) === "file") URL.revokeObjectURL(annotateTarget.url);
     setAnnotateTarget(null);
@@ -2624,6 +2656,10 @@ function FeedbackModal({ open, onClose, prefill, onOpenTicket, hidden, setHidden
   }, [open]);
   (0, import_react6.useEffect)(() => {
     if (!screenRec.result) return;
+    if (!open) {
+      screenRec.reset();
+      return;
+    }
     const { blob, mimeType, durationMs } = screenRec.result;
     setScreen({ blob, mimeType, durationMs, filename: `screen-recording.${extensionFor(mimeType)}` });
     screenRec.reset();
@@ -2660,8 +2696,7 @@ function FeedbackModal({ open, onClose, prefill, onOpenTicket, hidden, setHidden
     setLastError(null);
     setFailedUploads([]);
     setProblem(null);
-    voiceRun.current.clear();
-    setVoiceStatus({ transcribing: null, note: null });
+    endVoice();
     autoShotDone.current = false;
   }, [shot]);
   const handleClose = () => {
@@ -2669,9 +2704,15 @@ function FeedbackModal({ open, onClose, prefill, onOpenTicket, hidden, setHidden
     onClose();
   };
   (0, import_react6.useEffect)(() => {
+    var _a2, _b;
     if (open) return;
-    voiceRun.current.clear();
-    setVoiceStatus({ transcribing: null, note: null });
+    endVoice();
+    (_a2 = voiceRec.current) == null ? void 0 : _a2.cancel();
+    (_b = voiceRec.current) == null ? void 0 : _b.reset();
+    if (screenRec.status !== "idle") {
+      screenRec.cancel();
+      setHidden(false);
+    }
   }, [open]);
   const retakeExact = async () => {
     endPendingPick();
@@ -2795,7 +2836,7 @@ function FeedbackModal({ open, onClose, prefill, onOpenTicket, hidden, setHidden
     }
   };
   const context = (0, import_react6.useMemo)(() => open ? { ...meta(), ...snapshotContext() } : null, [open, done]);
-  const canSubmit = (summary.trim().length > 0 || pins.length > 0) && !submitting;
+  const canSubmit = (summary.trim().length > 0 || pins.length > 0) && !submitting && !recordingNow;
   const submit = async () => {
     if (!canSubmit) return;
     setSubmitting(true);
@@ -2905,7 +2946,7 @@ function FeedbackModal({ open, onClose, prefill, onOpenTicket, hidden, setHidden
     }
     navigator.clipboard.writeText(problem.copyText).then(() => import_antd4.message.success("Copied the report and diagnostics."), fallback);
   };
-  const problemLink = /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("button", { type: "button", className: "kf-link", onClick: openProblem, children: "Problem with this form?" });
+  const problemLink = /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("button", { type: "button", className: "kf-link", onClick: openProblem, disabled: recordingNow, children: "Problem with this form?" });
   const transcriptionAvailable = (_a = config == null ? void 0 : config.transcription) == null ? void 0 : _a.available;
   const desktop = isDesktop();
   const includedPopover = /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("div", { className: "kf-context", style: { maxWidth: "min(420px, calc(100vw - 32px))" }, children: [
@@ -2972,7 +3013,7 @@ function FeedbackModal({ open, onClose, prefill, onOpenTicket, hidden, setHidden
         maxLength: SUMMARY_MAX_LENGTH
       }
     ) }),
-    /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(VoicePanel, { open, value: voice, onChange: setVoice, session: voiceSession, transcriptionAvailable }),
+    /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(VoicePanel, { value: voice, onChange: setVoice, session: voiceSession, transcriptionAvailable, onBusy: setVoiceBusy, recorderRef: voiceRec, disabled: submitting }),
     kind === "bug" && /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("div", { children: [
       /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("div", { className: "kf-section-label", children: "How bad is it?" }),
       /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("div", { className: "kf-chips", children: SEVERITIES.map((s) => /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Chip, { active: severity === s.key, cls: s.key, onClick: () => setSeverity(s.key), children: s.label }, s.key)) })
@@ -3029,7 +3070,7 @@ function FeedbackModal({ open, onClose, prefill, onOpenTicket, hidden, setHidden
           " Recording & files"
         ] }) }),
         /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)(import_antd4.Space, { wrap: true, children: [
-          desktop && supportsExactCapture() && !screen && /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(import_antd4.Button, { size: "small", icon: /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(import_icons3.VideoCameraOutlined, {}), loading: screenRec.status === "requesting", onClick: startScreenRecording, children: "Record screen" }),
+          desktop && supportsExactCapture() && !screen && /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(import_antd4.Button, { size: "small", icon: /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(import_icons3.VideoCameraOutlined, {}), loading: screenRec.status === "requesting", disabled: submitting || voiceBusy, onClick: startScreenRecording, children: "Record screen" }),
           /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(import_antd4.Upload, { multiple: true, showUploadList: false, beforeUpload: (f, list) => {
             if (!list.length || f === list[0]) addFiles(list.length ? list : [f]);
             return false;
@@ -3085,6 +3126,7 @@ function FeedbackModal({ open, onClose, prefill, onOpenTicket, hidden, setHidden
         " ",
         progress
       ] }),
+      voiceBusy && /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Text3, { type: "secondary", style: { fontSize: 12 }, children: "Stop the recording to send." }),
       /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(import_antd4.Button, { onClick: handleClose, disabled: submitting, children: "Cancel" }),
       /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(import_antd4.Button, { type: "primary", onClick: submit, disabled: !canSubmit, loading: submitting, children: "Send report" })
     ] })
@@ -3175,7 +3217,7 @@ function FeedbackModal({ open, onClose, prefill, onOpenTicket, hidden, setHidden
                   size: "small",
                   activeKey: tab,
                   onChange: setTab,
-                  items: [{ key: "new", label: "New report" }, { key: "mine", label: "My reports" }],
+                  items: [{ key: "new", label: "New report" }, { key: "mine", label: "My reports", disabled: recordingNow }],
                   style: { marginBottom: -16 }
                 }
               ),

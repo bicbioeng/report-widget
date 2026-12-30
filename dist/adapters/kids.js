@@ -63,26 +63,24 @@ function createKidsTransport({ baseUrl, getAuthHeaders, onError } = {}) {
     updateTicketAssignee(ticketKey, assigneeId) {
       return request(`/agile/tickets/${encodeURIComponent(ticketKey)}`, { method: "PATCH", body: { assigneeId: assigneeId != null ? assigneeId : null } });
     },
-    /** Audio → text. Resolves { text, provider } or { unavailable: true }. */
-    async transcribeAudio(blob, { filename = "voice.webm", language = "en" } = {}) {
+    /**
+     * Audio → text. Resolves { text, provider } or { unavailable: true }.
+     * Sent once: after a lost answer the recording may well have arrived, so
+     * sending it again is the person's choice. `signal` cancels it, also
+     * before it has left.
+     */
+    async transcribeAudio(blob, { filename = "voice.webm", language = "en", signal } = {}) {
       const headers = await headersFor({ freshToken: true });
       delete headers["Content-Type"];
-      const send = async () => {
-        const form = new FormData();
-        form.append("audio", blob, filename);
-        form.append("language", language);
-        return fetch(`${baseUrl}/feedback/transcribe`, { method: "POST", headers, body: form });
-      };
+      const form = new FormData();
+      form.append("audio", blob, filename);
+      form.append("language", language);
       let res;
       try {
-        res = await send();
-      } catch {
-        await new Promise((r) => setTimeout(r, 1200));
-        try {
-          res = await send();
-        } catch {
-          throw new Error("the transcription service could not be reached");
-        }
+        res = await fetch(`${baseUrl}/feedback/transcribe`, { method: "POST", headers, body: form, signal });
+      } catch (err) {
+        if (signal == null ? void 0 : signal.aborted) throw err;
+        throw new Error("the transcription service could not be reached");
       }
       const body = await res.json().catch(() => ({}));
       if (res.status === 503 && body.unavailable) return { unavailable: true, error: body.error };
